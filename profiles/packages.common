@@ -37,6 +37,9 @@ luci-app-dae
 vmlinux-btf
 luci-app-flowcone
 
+# SOCKS5 Proxy
+microsocks
+
 # Network & Routing
 luci-app-sqm
 luci-app-natmapt
