@@ -1,0 +1,53 @@
+name: Keepalive
+
+# GitHub disables scheduled workflows in public repositories after 60 days
+# without repository activity. Re-enabling a workflow through the API resets
+# that timer, so this job pings every workflow that must keep its schedule.
+# A real (empty) commit every 45 idle days is the fallback: commits are known
+# to count as activity, the API behavior is not officially documented.
+
+on:
+  schedule:
+    - cron: '23 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: write
+
+jobs:
+  keepalive:
+    name: Keep scheduled workflows alive
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Re-enable scheduled workflows
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # Explicit list on purpose: enabling every workflow would also
+          # re-enable ones disabled by hand.
+          for wf in Keepalive.yml X86-OpenWrt.yml X86-ImmortalWrt.yml X86-iStoreOS.yml Cleaning.yml Cleanup-Release-Assets.yml; do
+            if gh api -X PUT "repos/${GITHUB_REPOSITORY}/actions/workflows/${wf}/enable" >/dev/null 2>&1; then
+              echo "enabled ${wf}"
+            else
+              echo "WARNING: could not enable ${wf}"
+            fi
+          done
+
+      - name: Checkout Source
+        uses: actions/checkout@v6
+
+      - name: Create a keepalive commit after 45 idle days
+        shell: bash
+        run: |
+          last=$(git log -1 --format=%ct)
+          idle_days=$(( ($(date +%s) - last) / 86400 ))
+          echo "last commit: ${idle_days} day(s) ago"
+          if [ "$idle_days" -lt 45 ]; then
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --allow-empty -m "chore(ci): keep scheduled workflows alive"
+          git push
