@@ -12,6 +12,7 @@ luci-i18n-vantage-theme-zh-cn
 luci-i18n-homeproxy-zh-cn
 luci-i18n-nikki-zh-cn
 luci-i18n-daeuniverse-zh-cn
+luci-i18n-tinyproxy-zh-cn
 luci-i18n-flowcone-zh-cn
 luci-i18n-sqm-zh-cn
 luci-i18n-natmapt-zh-cn
@@ -36,8 +37,10 @@ dae
 vmlinux-btf
 luci-app-flowcone
 
-# SOCKS5 Proxy
+# Proxy services
 microsocks
+tinyproxy
+luci-app-tinyproxy
 
 # Network & Routing
 luci-app-sqm
