@@ -1,0 +1,62 @@
+[
+  {
+    "name": "X86",
+    "target": "x86",
+    "subtarget": "64",
+    "arch": "x86_64",
+    "profile": "generic",
+    "platform_label": "x86-64",
+    "packages_profile": "packages.x86_64",
+    "default_partsize": 1024,
+    "image_glob": "*-generic-*combined-efi.img.gz",
+    "upstreams": ["openwrt", "immortalwrt", "istoreos"]
+  },
+  {
+    "name": "R2S",
+    "target": "rockchip",
+    "subtarget": "armv8",
+    "arch": "aarch64_generic",
+    "profile": "friendlyarm_nanopi-r2s",
+    "platform_label": "nanopi-r2s",
+    "packages_profile": "packages.rockchip",
+    "default_partsize": 512,
+    "image_glob": "*-friendlyarm_nanopi-r2s-*sysupgrade.img.gz",
+    "upstreams": ["openwrt", "immortalwrt"]
+  },
+  {
+    "name": "R2C",
+    "target": "rockchip",
+    "subtarget": "armv8",
+    "arch": "aarch64_generic",
+    "profile": "friendlyarm_nanopi-r2c",
+    "platform_label": "nanopi-r2c",
+    "packages_profile": "packages.rockchip",
+    "default_partsize": 512,
+    "image_glob": "*-friendlyarm_nanopi-r2c-*sysupgrade.img.gz",
+    "upstreams": ["openwrt", "immortalwrt"]
+  },
+  {
+    "name": "R3S",
+    "target": "rockchip",
+    "subtarget": "armv8",
+    "arch": "aarch64_generic",
+    "profile": "friendlyarm_nanopi-r3s",
+    "platform_label": "nanopi-r3s",
+    "packages_profile": "packages.rockchip",
+    "default_partsize": 512,
+    "image_glob": "*-friendlyarm_nanopi-r3s-*sysupgrade.img.gz",
+    "upstreams": ["openwrt", "immortalwrt"]
+  },
+  {
+    "name": "R4S",
+    "target": "rockchip",
+    "subtarget": "armv8",
+    "arch": "aarch64_generic",
+    "profile": "friendlyarm_nanopi-r4s",
+    "platform_label": "nanopi-r4s",
+    "packages_profile": "packages.rockchip",
+    "default_partsize": 512,
+    "image_glob": "*-friendlyarm_nanopi-r4s-*sysupgrade.img.gz",
+    "upstreams": ["openwrt", "immortalwrt"]
+  }
+]

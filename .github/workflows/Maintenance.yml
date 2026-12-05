@@ -1,12 +1,12 @@
-name: Cleaning
+name: Maintenance
 
 on:
   schedule:
-    - cron: 1 1 * * 1
+    - cron: '15 1 * * 1'
   workflow_dispatch:
     inputs:
       dry_run:
-        description: "Preview deletions without modifying Releases, tags, or workflow runs"
+        description: "Preview deletions without modifying Releases, assets, tags, or workflow runs"
         required: false
         type: boolean
         default: false
@@ -16,17 +16,17 @@ permissions:
   contents: write
 
 concurrency:
-  group: maintenance-cleaning-${{ github.ref }}
+  group: maintenance-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  cleanup:
-    name: Prune old releases and workflow runs
+  maintenance:
+    name: Prune old releases, per-platform assets, and workflow runs
     if: github.event_name != 'schedule' || github.repository_owner == 'xujw-org'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - name: Prune old releases (grouped by upstream) and old workflow runs
+      - name: Run repository maintenance
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
@@ -55,8 +55,15 @@ jobs:
           EXEMPT_TAGS = {"istoreos-snapshot"}
           UPSTREAM_PREFIXES = ("openwrt-", "immortalwrt-")
           KEEP_PER_UPSTREAM = 10
+          KEEP_DATES_PER_PLATFORM = 3
           RETAIN_RUN_DAYS = 14
           RETRY_STATUSES = {429, 500, 502, 503, 504}
+
+          ASSET_RE = re.compile(
+              r"^(?:openwrt|immortalwrt|istoreos)-(.+?)-"
+              r"(?:snapshot|\d+\.\d+(?:\.\d+)?(?:-rc\d+)?)-(\d{4}-\d{2}-\d{2})-"
+          )
+          DATE_RE = re.compile(r"(\d{4}-\d{2}-\d{2})")
 
           def request_with_retry(url, method="GET", retries=3, timeout=30):
               last_err = None
@@ -116,9 +123,19 @@ jobs:
                   to_delete.extend(ordered[keep_per_upstream:])
               return to_delete, kept_summary
 
+          def parse_asset_key(asset):
+              name = asset["name"]
+              match = ASSET_RE.match(name)
+              if match:
+                  return match.group(1), match.group(2)
+              date_match = DATE_RE.search(name)
+              return "other", (date_match.group(1) if date_match else asset["created_at"][:10])
+
           # 1. Prune excess point-version Releases per upstream (exempting rolling tags)
           releases = pages(f"{api}/releases?per_page=100")
           stale_releases, kept_summary = select_releases_to_delete(releases)
+          stale_ids = {r["id"] for r in stale_releases}
+
           for prefix, tags in kept_summary.items():
               print(f"keeping {len(tags)} release(s) for {prefix}*: {', '.join(tags)}")
           for rel in stale_releases:
@@ -131,7 +148,32 @@ jobs:
                   call(f"{api}/git/refs/tags/{encoded_tag}", method="DELETE")
                   print(f"deleted release & tag: {tag}")
 
-          # 2. Prune completed workflow runs older than RETAIN_RUN_DAYS
+          # 2. Prune assets per (platform, date) inside remaining Releases
+          # (keeps matching .img.gz and .img.gz.sha256 together for the latest 3 dates per platform)
+          for rel in releases:
+              if rel["id"] in stale_ids:
+                  continue
+              assets = pages(f"{api}/releases/{rel['id']}/assets?per_page=100")
+              if not assets:
+                  continue
+              by_platform = {}
+              for asset in assets:
+                  platform, date_key = parse_asset_key(asset)
+                  by_platform.setdefault(platform, {}).setdefault(date_key, []).append(asset)
+              for platform, groups in sorted(by_platform.items()):
+                  keep = sorted(groups)[-KEEP_DATES_PER_PLATFORM:]
+                  for key in sorted(groups):
+                      if key in keep:
+                          continue
+                      for asset in groups[key]:
+                          if dry_run:
+                              print(f"[DRY-RUN] would delete {rel['tag_name']} [{platform}]: {asset['name']}")
+                          else:
+                              call(f"{api}/releases/assets/{asset['id']}", method="DELETE")
+                              print(f"deleted {rel['tag_name']} [{platform}]: {asset['name']}")
+                  print(f"{rel['tag_name']} [{platform}]: kept {', '.join(keep)}")
+
+          # 3. Prune completed workflow runs older than RETAIN_RUN_DAYS
           # (Artifacts are automatically expired by upload-artifact retention-days.)
           cutoff = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=RETAIN_RUN_DAYS)
           runs = pages(f"{api}/actions/runs?per_page=100&status=completed", list_key="workflow_runs")

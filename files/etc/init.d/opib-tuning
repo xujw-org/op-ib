@@ -1,4 +1,5 @@
 #!/bin/sh /etc/rc.common
+# shellcheck shell=sh disable=SC2034
 # Firmware-managed hardware, CPU scaling, BTF alias, and memory/socket tuning.
 # Kept outside CONFFILES so sysupgrade always applies the latest fixes without
 # touching user commands in /etc/rc.local.

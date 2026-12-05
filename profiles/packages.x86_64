@@ -7,8 +7,10 @@ kmod-iavf
 kmod-ixgbe
 kmod-ixgbevf
 
-# Realtek NIC
+# Realtek NIC (D5=A: unify on Linux 6.12 mainline kmod-r8169; strip target-default out-of-tree modules)
 kmod-r8169
+-kmod-r8125
+-kmod-r8168
 kmod-usb-net-rtl8152
 r8152-firmware
 

@@ -1,0 +1,5 @@
+# Optional USB network tethering (Android RNDIS/CDC-Ether & iOS usbmuxd/ipheth)
+kmod-usb-net-rndis
+kmod-usb-net-ipheth
+usbmuxd
+kmod-usb-net-cdc-ether

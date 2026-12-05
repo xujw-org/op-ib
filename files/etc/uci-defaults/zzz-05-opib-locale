@@ -1,0 +1,58 @@
+#!/bin/sh
+# Initialize Chinese LuCI UI, Asia/Shanghai timezone, domestic NTP servers, and
+# HTTP/HTTPS coexistence on first boot without overwriting upgraded configs.
+
+[ -f /etc/config/system ] || exit 0
+
+if [ "$(uci -q get 'system.opib_state.locale_inited')" = '1' ]; then
+	exit 0
+fi
+
+for k in /etc/dropbear/dropbear_*_host_key; do
+	if [ -f "$k" ]; then
+		uci -q set 'system.opib_state=opib'
+		uci -q set 'system.opib_state.locale_inited=1'
+		uci -q commit system
+		exit 0
+	fi
+done
+
+if [ -n "$(uci -q get 'system.@system[0]')" ]; then
+	uci -q set 'system.@system[0].zonename=Asia/Shanghai'
+	uci -q set 'system.@system[0].timezone=CST-8'
+fi
+
+if [ -n "$(uci -q get 'system.ntp')" ]; then
+	uci -q set 'system.ntp.enabled=1'
+	uci -q delete 'system.ntp.server'
+	uci -q add_list 'system.ntp.server=ntp.aliyun.com'
+	uci -q add_list 'system.ntp.server=ntp.tencent.com'
+	uci -q add_list 'system.ntp.server=cn.ntp.org.cn'
+	uci -q add_list 'system.ntp.server=time.apple.com'
+fi
+
+if [ -f /etc/config/luci ] && [ -n "$(uci -q get 'luci.main')" ]; then
+	uci -q set 'luci.main.lang=zh_cn'
+	if ! uci -q commit luci; then
+		logger -p daemon.err -t opib-locale "Failed to commit luci language setting"
+		exit 1
+	fi
+fi
+
+# Allow both http://10.1.1.2 and https://10.1.1.2 (luci-ssl) to coexist smoothly.
+if [ -f /etc/config/uhttpd ] && [ -n "$(uci -q get 'uhttpd.main')" ]; then
+	uci -q set 'uhttpd.main.redirect_https=0'
+	if ! uci -q commit uhttpd; then
+		logger -p daemon.err -t opib-locale "Failed to commit uhttpd redirect_https setting"
+		exit 1
+	fi
+fi
+
+uci -q set 'system.opib_state=opib'
+uci -q set 'system.opib_state.locale_inited=1'
+if ! uci -q commit system; then
+	logger -p daemon.err -t opib-locale "Failed to commit system locale/NTP defaults"
+	exit 1
+fi
+
+exit 0

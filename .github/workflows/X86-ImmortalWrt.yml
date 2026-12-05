@@ -6,10 +6,15 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "ImmortalWrt version or series (e.g. 25.12.2, 25.12, or latest)"
+        description: "ImmortalWrt 25.x version or series (e.g. 25.12.2, 25.12, or latest)"
         required: false
         type: string
         default: "latest"
+      publish:
+        description: "Publish built firmware to GitHub Releases (uncheck for artifact-only test build)"
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -26,3 +31,4 @@ jobs:
       targets: "X86"
       upstream: "immortalwrt"
       version: ${{ inputs.version || 'latest' }}
+      publish: ${{ inputs.publish != false }}

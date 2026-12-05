@@ -4,6 +4,12 @@ on:
   schedule:
     - cron: '0 10 1-28/3 * *'
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish built firmware to GitHub Releases (uncheck for artifact-only test build)"
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -20,3 +26,4 @@ jobs:
       targets: "X86"
       upstream: "istoreos"
       version: "snapshot"
+      publish: ${{ inputs.publish != false }}

@@ -10,6 +10,11 @@ on:
         required: false
         type: string
         default: "latest"
+      publish:
+        description: "Publish built firmware to GitHub Releases (uncheck for artifact-only test build)"
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -24,4 +29,6 @@ jobs:
     uses: ./.github/workflows/OpenWrt-Matrix.yml
     with:
       targets: "X86"
+      upstream: "openwrt"
       version: ${{ inputs.version || 'latest' }}
+      publish: ${{ inputs.publish != false }}

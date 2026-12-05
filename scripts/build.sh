@@ -19,6 +19,28 @@ die() {
 	exit 1
 }
 
+usage() {
+	cat <<EOF
+Usage:
+  $0 [OPTIONS] <TARGET> <SUBTARGET> <PROFILE> <PACKAGES_PROFILE> [VERSION] [UPSTREAM]
+  $0 --clean
+
+Options:
+  -n, --dry-run, --print-config  Resolve version and print final build config/packages without building
+  -c, --clean                    Clean build cache & artifacts (alone: clean all; with target: clean target first)
+  -f, --feature <name>           Enable optional feature from profiles/features/<name>.list (repeatable)
+  -h, --help                     Show this help message
+
+Environment variables:
+  FEATURES          Comma/space-separated feature list (e.g. "usb-tethering,no-igpu")
+  EXTRA_PACKAGES    Space-separated extra package tokens (e.g. "htop -luci-app-upnp")
+  ROOTFS_PARTSIZE   Override rootfs partition size in MiB (default from profiles/targets.json)
+  BUILD_DATE        Override YYYY-MM-DD build date stamp
+  IB_CACHE_DIR      Directory for caching downloaded ImageBuilder archives
+  OPENWRT_MIRROR / IMMORTALWRT_MIRROR / ISTOREOS_MIRROR
+EOF
+}
+
 # Pure helper functions (sourceable for unit tests with OPIB_BUILD_SOURCE_ONLY=1)
 load_packages() {
 	local file="$1"
@@ -39,6 +61,31 @@ load_packages() {
 			if (out != "") print out
 		}
 	' "$file"
+}
+
+# Merge package tokens with override semantics:
+#   - "-foo" removes any earlier "foo" and appends "-foo"
+#   - "foo" removes any earlier "-foo" and appends "foo"
+merge_package_tokens() {
+	local tok opposite
+	local -a next=()
+	local existing
+	for tok in "$@"; do
+		[ -n "$tok" ] || continue
+		if [[ "$tok" == -* ]]; then
+			opposite="${tok#-}"
+		else
+			opposite="-${tok}"
+		fi
+		next=()
+		for existing in "${PKG_LIST[@]}"; do
+			if [ "$existing" != "$tok" ] && [ "$existing" != "$opposite" ]; then
+				next+=("$existing")
+			fi
+		done
+		next+=("$tok")
+		PKG_LIST=("${next[@]}")
+	done
 }
 
 disable_config_opt() {
@@ -96,14 +143,12 @@ parse_apk_solver_failures() {
 		}
 		!in_err { next }
 		{
-			# Capture mismatched kernel ABI if shown on any line inside the error section
 			if (kernel_abi == "" && match($0, /\[kernel=[0-9]+(\.[0-9]+)+~/)) {
 				abi = substr($0, RSTART + 8, RLENGTH - 9)
 				kernel_abi = abi
 				kernel_abi_re = abi
 				gsub(/\./, "\\.", kernel_abi_re)
 			}
-			# Top-level entry: "  <pkg> (no such package):"
 			if ($0 ~ /^[[:space:]]+[^[:space:]]+ \(no such package\):[[:space:]]*$/) {
 				pkg = $1
 				block_kind = "missing"
@@ -111,7 +156,6 @@ parse_apk_solver_failures() {
 				emit("missing", pkg)
 				next
 			}
-			# Top-level entry: "  <pkg>-<ver>:"
 			if ($0 ~ /^  [^[:space:]]+:[[:space:]]*$/ && $0 !~ /required by:|breaks:|satisfies:/) {
 				hdr = $1
 				sub(/:$/, "", hdr)
@@ -126,11 +170,9 @@ parse_apk_solver_failures() {
 			} else if ($0 ~ /satisfies:|required by:/) {
 				in_breaks = 0
 			}
-			# Trace top-level world[...] root packages for both missing & conflict chains
 			if (index($0, "world[") > 0) {
 				extract_world($0, (block_kind != "" ? block_kind : "conflict"))
 			}
-			# Record tokens inside breaks: blocks for END-pass ABI matching
 			if (in_breaks) {
 				n = split($0, toks, /[[:space:]]+/)
 				for (i = 1; i <= n; i++) {
@@ -167,28 +209,129 @@ parse_apk_solver_failures() {
 	' "$log_file"
 }
 
+lookup_target_meta() {
+	local targets_file="$1"
+	local target="$2"
+	local subtarget="$3"
+	local profile="$4"
+	local upstream="$5"
+	local py_bin=""
+
+	if command -v jq >/dev/null 2>&1; then
+		jq -r \
+			--arg t "$target" \
+			--arg s "$subtarget" \
+			--arg p "$profile" \
+			--arg u "$upstream" \
+			'
+			map(select(.target == $t and .subtarget == $s and .profile == $p)) |
+			if length == 0 then
+				empty
+			else
+				.[0] |
+				[
+					.arch,
+					.platform_label,
+					(.default_partsize | tostring),
+					.image_glob,
+					((.upstreams | index($u)) != null | tostring)
+				] | join("\t")
+			end
+			' "$targets_file"
+		return 0
+	fi
+
+	if python3 -c 'import json' >/dev/null 2>&1; then
+		py_bin="python3"
+	elif python -c 'import json' >/dev/null 2>&1; then
+		py_bin="python"
+	else
+		die "Either jq or python3 is required to read ${targets_file}"
+	fi
+
+	"$py_bin" -c '
+import json, sys
+target, subtarget, profile, upstream = sys.argv[1:5]
+entries = json.load(sys.stdin)
+for item in entries:
+    if item["target"] == target and item["subtarget"] == subtarget and item["profile"] == profile:
+        supported = "true" if upstream in item.get("upstreams", []) else "false"
+        print("\t".join([
+            str(item["arch"]),
+            str(item["platform_label"]),
+            str(item["default_partsize"]),
+            str(item["image_glob"]),
+            supported,
+        ]))
+        break
+' "$target" "$subtarget" "$profile" "$upstream" < "$targets_file"
+}
+
 if [ "${OPIB_BUILD_SOURCE_ONLY:-0}" = "1" ]; then
 	return 0 2>/dev/null || exit 0
 fi
 
-TARGET="${1:-}"
-SUBTARGET="${2:-}"
-PROFILE="${3:-}"
-PACKAGES_PROFILE="${4:-}"
-VERSION="${5:-}"
-UPSTREAM="${6:-openwrt}"
+DRY_RUN=0
+DO_CLEAN=0
+CLI_FEATURES=()
+POSITIONAL=()
 
-if [ -z "$TARGET" ] || [ -z "$SUBTARGET" ] || [ -z "$PROFILE" ] || [ -z "$PACKAGES_PROFILE" ]; then
-	echo "Usage: $0 <TARGET> <SUBTARGET> <PROFILE> <PACKAGES_PROFILE> [VERSION] [UPSTREAM]" >&2
-	exit 1
+while [ "$#" -gt 0 ]; do
+	case "$1" in
+		-n|--dry-run|--print-config)
+			DRY_RUN=1
+			;;
+		-c|--clean)
+			DO_CLEAN=1
+			;;
+		-f|--feature)
+			[ "$#" -ge 2 ] || die "Option $1 requires a feature name"
+			CLI_FEATURES+=("$2")
+			shift
+			;;
+		--feature=*)
+			CLI_FEATURES+=("${1#--feature=}")
+			;;
+		-h|--help)
+			usage
+			exit 0
+			;;
+		--)
+			shift
+			while [ "$#" -gt 0 ]; do
+				POSITIONAL+=("$1")
+				shift
+			done
+			break
+			;;
+		-*)
+			die "Unknown option: $1 (use --help for usage)"
+			;;
+		*)
+			POSITIONAL+=("$1")
+			;;
+	esac
+	shift
+done
+
+if [ "$DO_CLEAN" -eq 1 ] && [ "${#POSITIONAL[@]}" -eq 0 ]; then
+	log "Cleaning all local build directories and artifacts..."
+	rm -rf "${ROOT_DIR}"/build_* "${ROOT_DIR}/artifact"
+	log "Clean complete."
+	exit 0
 fi
 
-# Up-front host and argument validation (fail fast before any network access)
-[ "$(uname -m)" = "x86_64" ] || die "Official ImageBuilder requires an x86_64 Linux host (got: $(uname -m))"
+TARGET="${POSITIONAL[0]:-}"
+SUBTARGET="${POSITIONAL[1]:-}"
+PROFILE="${POSITIONAL[2]:-}"
+PACKAGES_PROFILE="${POSITIONAL[3]:-}"
+VERSION="${POSITIONAL[4]:-}"
+UPSTREAM="${POSITIONAL[5]:-openwrt}"
 
-for cmd in curl tar zstd make awk sed grep sort find sha256sum git; do
-	command -v "$cmd" >/dev/null 2>&1 || die "Missing required host tool: ${cmd}"
-done
+if [ -z "$TARGET" ] || [ -z "$SUBTARGET" ] || [ -z "$PROFILE" ] || [ -z "$PACKAGES_PROFILE" ]; then
+	usage >&2
+	exit 1
+fi
 
 case "$UPSTREAM" in
 	openwrt)
@@ -206,47 +349,79 @@ case "$UPSTREAM" in
 esac
 UPSTREAM_URL="${UPSTREAM_URL%/}"
 
-case "${TARGET}/${SUBTARGET}" in
-	x86/64)
-		ARCH="x86_64"
-		DEFAULT_PARTSIZE="1024"
-		;;
-	rockchip/armv8)
-		ARCH="aarch64_generic"
-		DEFAULT_PARTSIZE="512"
-		;;
-	*)
-		die "Unsupported target/subtarget: ${TARGET}/${SUBTARGET}"
-		;;
-esac
+TARGETS_FILE="${ROOT_DIR}/profiles/targets.json"
+[ -f "$TARGETS_FILE" ] || die "Target metadata file not found: ${TARGETS_FILE}"
 
-if [ "$UPSTREAM" = "istoreos" ] && [ "${TARGET}/${SUBTARGET}" != "x86/64" ]; then
-	die "iStoreOS ImageBuilder is x86/64 only (got: ${TARGET}/${SUBTARGET})"
-fi
+meta_row="$(lookup_target_meta "$TARGETS_FILE" "$TARGET" "$SUBTARGET" "$PROFILE" "$UPSTREAM")"
+[ -n "$meta_row" ] || die "Target/profile not defined in profiles/targets.json: ${TARGET}/${SUBTARGET} (${PROFILE})"
+
+IFS=$'\t' read -r ARCH PLATFORM_LABEL DEFAULT_PARTSIZE MATCH_PATTERN UPSTREAM_SUPPORTED <<< "$meta_row"
+[ "$UPSTREAM_SUPPORTED" = "true" ] || die "Upstream '${UPSTREAM}' is not supported for ${TARGET}/${SUBTARGET} (${PROFILE})"
 
 COMMON_PKG_FILE="${ROOT_DIR}/profiles/packages.common"
 TARGET_PKG_FILE="${ROOT_DIR}/profiles/${PACKAGES_PROFILE}"
+UPSTREAM_PKG_FILE="${ROOT_DIR}/profiles/upstream.${UPSTREAM}"
 FEED_KEY_SRC="${ROOT_DIR}/files/etc/apk/keys/custom-feed.rsa.pub"
 
 [ -f "$COMMON_PKG_FILE" ] || die "Package profile not found: ${COMMON_PKG_FILE}"
 [ -f "$TARGET_PKG_FILE" ] || die "Package profile not found: ${TARGET_PKG_FILE}"
 [ -f "$FEED_KEY_SRC" ] || die "Pinned feed signing key not found: ${FEED_KEY_SRC}"
 
-actual_key_sha256="$(sha256sum "$FEED_KEY_SRC" | awk '{print $1}')"
-if [ "$actual_key_sha256" != "$PINNED_FEED_KEY_SHA256" ]; then
-	die "Feed signing key SHA-256 mismatch (expected ${PINNED_FEED_KEY_SHA256}, got ${actual_key_sha256})"
+# Collect optional features from FEATURES env var and --feature flags
+ENABLED_FEATURES=()
+if [ -n "${FEATURES:-}" ]; then
+	raw_feats="${FEATURES//,/ }"
+	read -r -a env_feats <<< "$raw_feats"
+	for feat in "${env_feats[@]}"; do
+		[ -n "$feat" ] && ENABLED_FEATURES+=("$feat")
+	done
 fi
+for feat in "${CLI_FEATURES[@]}"; do
+	[ -n "$feat" ] && ENABLED_FEATURES+=("$feat")
+done
+
+for feat in "${ENABLED_FEATURES[@]}"; do
+	feat_file="${ROOT_DIR}/profiles/features/${feat}.list"
+	[ -f "$feat_file" ] || die "Feature list not found: ${feat_file}"
+done
 
 ROOTFS_PARTSIZE="${ROOTFS_PARTSIZE:-$DEFAULT_PARTSIZE}"
 [[ "$ROOTFS_PARTSIZE" =~ ^[0-9]+$ ]] || die "Invalid ROOTFS_PARTSIZE: ${ROOTFS_PARTSIZE}"
 
-VERSION="$("${SCRIPT_DIR}/resolve-version.sh" "$UPSTREAM" "$VERSION" "$TARGET")"
-log "Using ${UPSTREAM} release: ${VERSION} (ROOTFS_PARTSIZE=${ROOTFS_PARTSIZE}M)"
+# Compose declarative package list: common -> target -> upstream -> features -> EXTRA_PACKAGES
+PKG_LIST=()
+append_profile_file() {
+	local pfile="$1"
+	local raw
+	raw="$(load_packages "$pfile")"
+	if [ -n "$raw" ]; then
+		local -a toks=()
+		read -r -a toks <<< "$raw"
+		merge_package_tokens "${toks[@]}"
+	fi
+}
 
-WORK_DIR="${ROOT_DIR}/build_${UPSTREAM}_${TARGET}_${SUBTARGET}_${PROFILE}"
+append_profile_file "$COMMON_PKG_FILE"
+append_profile_file "$TARGET_PKG_FILE"
+[ -f "$UPSTREAM_PKG_FILE" ] && append_profile_file "$UPSTREAM_PKG_FILE"
+
+for feat in "${ENABLED_FEATURES[@]}"; do
+	append_profile_file "${ROOT_DIR}/profiles/features/${feat}.list"
+done
+
+if [ -n "${EXTRA_PACKAGES:-}" ]; then
+	read -r -a extra_tokens <<< "$EXTRA_PACKAGES"
+	merge_package_tokens "${extra_tokens[@]}"
+fi
+
+VERSION="$("${SCRIPT_DIR}/resolve-version.sh" "$UPSTREAM" "$VERSION" "$TARGET")"
+BUILD_DATE="${BUILD_DATE:-$(date -u +%Y-%m-%d)}"
+OPIB_REVISION="$(git -C "$ROOT_DIR" rev-parse --short HEAD 2>/dev/null || echo 'unknown')"
+
+# Share ImageBuilder & dl/ cache across profiles of the same upstream/version/target/subtarget
+IB_ROOT_DIR="${ROOT_DIR}/build_${UPSTREAM}_${VERSION}_${TARGET}_${SUBTARGET}"
+PROFILE_WORK_DIR="${IB_ROOT_DIR}/work_${PROFILE}"
 OUTPUT_DIR="${ROOT_DIR}/artifact"
-ARCHIVE_DIR="${IB_CACHE_DIR:-$WORK_DIR}"
-mkdir -p "$WORK_DIR" "$OUTPUT_DIR" "$ARCHIVE_DIR"
 
 if [ "$UPSTREAM" = "istoreos" ]; then
 	IB_NAME="istoreos-imagebuilder-x86-64.Linux-x86_64"
@@ -255,9 +430,60 @@ else
 	IB_NAME="${UPSTREAM}-imagebuilder-${VERSION}-${TARGET}-${SUBTARGET}.Linux-x86_64"
 	IB_URL="${UPSTREAM_URL}/releases/${VERSION}/targets/${TARGET}/${SUBTARGET}/${IB_NAME}.tar.zst"
 fi
-IB_DIR="${WORK_DIR}/${IB_NAME}"
-IB_ARCHIVE="${ARCHIVE_DIR}/$(basename "$IB_URL")"
+IB_DIR="${IB_ROOT_DIR}/${IB_NAME}"
 
+if [ "$DRY_RUN" -eq 1 ]; then
+	cat <<EOF
+=== op-ib dry-run configuration ===
+UPSTREAM         : ${UPSTREAM}
+VERSION          : ${VERSION}
+TARGET/SUBTARGET : ${TARGET}/${SUBTARGET}
+ARCH             : ${ARCH}
+PROFILE          : ${PROFILE} (${PLATFORM_LABEL})
+REVISION         : ${OPIB_REVISION}
+BUILD_DATE       : ${BUILD_DATE}
+ROOTFS_PARTSIZE  : ${ROOTFS_PARTSIZE} MiB
+IMAGE_GLOB       : ${MATCH_PATTERN}
+IB_URL           : ${IB_URL}
+IB_ROOT_DIR      : ${IB_ROOT_DIR}
+FEATURES         : ${ENABLED_FEATURES[*]:-(none)}
+EXTRA_PACKAGES   : ${EXTRA_PACKAGES:-(none)}
+PACKAGE_COUNT    : ${#PKG_LIST[@]}
+PACKAGES         : ${PKG_LIST[*]}
+EOF
+	exit 0
+fi
+
+# Host checks (required only for real builds)
+[ "$(uname -m)" = "x86_64" ] || die "Official ImageBuilder requires an x86_64 Linux host (got: $(uname -m))"
+
+for cmd in curl tar zstd make awk sed grep sort find sha256sum git; do
+	command -v "$cmd" >/dev/null 2>&1 || die "Missing required host tool: ${cmd}"
+done
+
+actual_key_sha256="$(sha256sum "$FEED_KEY_SRC" | awk '{print $1}')"
+if [ "$actual_key_sha256" != "$PINNED_FEED_KEY_SHA256" ]; then
+	die "Feed signing key SHA-256 mismatch (expected ${PINNED_FEED_KEY_SHA256}, got ${actual_key_sha256})"
+fi
+
+if [ "$DO_CLEAN" -eq 1 ]; then
+	log "Cleaning target build directory: ${IB_ROOT_DIR}"
+	rm -rf "$IB_ROOT_DIR"
+	rm -f "${OUTPUT_DIR}/${UPSTREAM}-${PLATFORM_LABEL}-"*
+fi
+
+ARCHIVE_DIR="${IB_CACHE_DIR:-$IB_ROOT_DIR}"
+mkdir -p "$IB_ROOT_DIR" "$PROFILE_WORK_DIR" "$OUTPUT_DIR" "$ARCHIVE_DIR"
+
+# Serialize access to shared IB_DIR across concurrent local multi-board builds
+if command -v flock >/dev/null 2>&1; then
+	exec 9>"${IB_ROOT_DIR}/.ib.lock"
+	flock -x 9
+fi
+
+log "Using ${UPSTREAM} release: ${VERSION} (ROOTFS_PARTSIZE=${ROOTFS_PARTSIZE}M, rev=${OPIB_REVISION})"
+
+IB_ARCHIVE="${ARCHIVE_DIR}/$(basename "$IB_URL")"
 TEMP_PATHS=()
 cleanup() {
 	local p
@@ -349,7 +575,7 @@ if [ ! -f "${IB_DIR}/.extracted" ]; then
 	fi
 
 	rm -rf "$IB_DIR"
-	extract_tmp="${WORK_DIR}/.extract.$$"
+	extract_tmp="${IB_ROOT_DIR}/.extract.$$"
 	TEMP_PATHS+=("$extract_tmp")
 	mkdir -p "$extract_tmp"
 	tar --zstd -xf "$IB_ARCHIVE" -C "$extract_tmp" || die "Failed to extract ImageBuilder archive"
@@ -361,7 +587,6 @@ if [ ! -f "${IB_DIR}/.extracted" ]; then
 	fi
 	touch "${IB_DIR}/.extracted"
 
-	# Keep cached archives only when IB_CACHE_DIR is explicitly requested
 	if [ -z "${IB_CACHE_DIR:-}" ]; then
 		rm -f "$IB_ARCHIVE" "${IB_ARCHIVE}.etag"
 	fi
@@ -372,7 +597,7 @@ if ! grep -q '^CONFIG_USE_APK=y' "${IB_DIR}/.config" || [ ! -f "${IB_DIR}/reposi
 	die "Unsupported non-APK ImageBuilder in ${IB_DIR}; op-ib requires OpenWrt 25.x+ (APK)"
 fi
 
-# Backup pristine ImageBuilder files once for idempotent local rebuilds
+# Restore pristine repositories & .config on every run for idempotency
 [ -f "${IB_DIR}/repositories.orig" ] || cp -f "${IB_DIR}/repositories" "${IB_DIR}/repositories.orig"
 [ -f "${IB_DIR}/.config.orig" ] || cp -f "${IB_DIR}/.config" "${IB_DIR}/.config.orig"
 cp -f "${IB_DIR}/repositories.orig" "${IB_DIR}/repositories"
@@ -381,7 +606,7 @@ cp -f "${IB_DIR}/.config.orig" "${IB_DIR}/.config"
 mkdir -p "${IB_DIR}/keys"
 cp -f "$FEED_KEY_SRC" "${IB_DIR}/keys/custom-feed.rsa.pub"
 
-# Append userspace OpenWrt feeds on iStoreOS (excluding target kmod feed to avoid kernel ABI clashes)
+# Append OpenWrt userspace feeds on iStoreOS (omitting targets/.../packages.adb to prevent kmod clashes)
 if [ "$UPSTREAM" = "istoreos" ]; then
 	owrt_version="$(sed -nE 's/^VERSION_NUMBER:=.*,([0-9]+\.[0-9]+\.[0-9]+)\)$/\1/p' "${IB_DIR}/include/version.mk" | tail -n 1 || true)"
 	if [ -z "$owrt_version" ]; then
@@ -395,7 +620,7 @@ if [ "$UPSTREAM" = "istoreos" ]; then
 	done
 fi
 
-# Append third-party feed AFTER official upstream feeds so official packages win on equal versions
+# Append third-party feed AFTER official upstream feeds
 FEED_URL="https://qiusimons.github.io/OpenWrt-Add/${ARCH}/packages.adb"
 grep -qxF "$FEED_URL" "${IB_DIR}/repositories" || printf '%s\n' "$FEED_URL" >> "${IB_DIR}/repositories"
 
@@ -415,9 +640,11 @@ if [ "$TARGET" = "x86" ]; then
 	disable_config_opt "${IB_DIR}/.config" CONFIG_GRUB_IMAGES
 fi
 
-OVERLAY_DIR="${WORK_DIR}/overlay"
-rm -rf "$OVERLAY_DIR"
-mkdir -p "$OVERLAY_DIR"
+OVERLAY_DIR="${PROFILE_WORK_DIR}/overlay"
+PROFILE_BIN_DIR="${PROFILE_WORK_DIR}/bin"
+BUILD_LOG="${PROFILE_WORK_DIR}/build.log"
+rm -rf "$OVERLAY_DIR" "$PROFILE_BIN_DIR"
+mkdir -p "$OVERLAY_DIR" "$PROFILE_BIN_DIR"
 
 if [ -d "${ROOT_DIR}/files" ]; then
 	cp -af "${ROOT_DIR}/files/." "$OVERLAY_DIR/"
@@ -426,31 +653,6 @@ fi
 mkdir -p "${OVERLAY_DIR}/etc/apk/repositories.d"
 printf '%s\n' "$FEED_URL" > "${OVERLAY_DIR}/etc/apk/repositories.d/customfeeds.list"
 
-read -r -a PKG_LIST <<< "$(load_packages "$COMMON_PKG_FILE") $(load_packages "$TARGET_PKG_FILE")"
-
-# D5 (Option A): use mainline Linux 6.12 kmod-r8169 on x86 and exclude out-of-tree r8125/r8168
-if [ "$TARGET" = "x86" ]; then
-	PKG_LIST+=("-kmod-r8125" "-kmod-r8168")
-fi
-
-# Upstream-specific exclusions:
-# - ImmortalWrt ships default-settings / rtl8152-vendor conflicts, built-in kernel BTF (-vmlinux-btf),
-#   and native nft_fullcone (D4 Option A: exclude flowcone to avoid dual UDP Full-Cone).
-if [ "$UPSTREAM" = "immortalwrt" ]; then
-	PKG_LIST+=(
-		"-default-settings"
-		"-default-settings-chn"
-		"-kmod-usb-net-rtl8152-vendor"
-		"-luci-app-flowcone"
-		"-luci-i18n-flowcone-zh-cn"
-		"-flowcone"
-		"-vmlinux-btf"
-	)
-fi
-
-BUILD_LOG="${WORK_DIR}/build.log"
-BUILD_DATE="${BUILD_DATE:-$(date -u +%Y-%m-%d)}"
-OPIB_REVISION="$(git -C "$ROOT_DIR" rev-parse --short HEAD 2>/dev/null || echo 'unknown')"
 SKIPPED_PACKAGES=()
 
 write_opib_release() {
@@ -462,7 +664,7 @@ OPIB_TARGET="${TARGET}/${SUBTARGET}"
 OPIB_PROFILE="${PROFILE}"
 OPIB_REVISION="${OPIB_REVISION}"
 OPIB_BUILD_DATE="${BUILD_DATE}"
-OPIB_SKIPPED_PACKAGES="${SKIPPED_PACKAGES[*]}"
+OPIB_SKIPPED_PACKAGES="${SKIPPED_PACKAGES[*]:-}"
 EOF
 }
 
@@ -471,18 +673,16 @@ if grep -q 'ROOTFS_FILESYSTEM' "${IB_DIR}/Makefile"; then
 	IB_EXTRA_ARGS+=("ROOTFS_FILESYSTEM=squashfs")
 fi
 
-IB_BIN_DIR="${IB_DIR}/bin/targets/${TARGET}/${SUBTARGET}"
-
 build_firmware() {
 	local packages="$1"
 	write_opib_release
-	if [ -d "$IB_BIN_DIR" ]; then
-		rm -f "${IB_BIN_DIR}"/*"-${PROFILE}-"*
-	fi
+	rm -rf "$PROFILE_BIN_DIR"
+	mkdir -p "$PROFILE_BIN_DIR"
 	make -C "$IB_DIR" image \
 		PROFILE="$PROFILE" \
 		PACKAGES="$packages" \
 		FILES="$OVERLAY_DIR" \
+		BIN_DIR="$PROFILE_BIN_DIR" \
 		ROOTFS_PARTSIZE="$ROOTFS_PARTSIZE" \
 		"${IB_EXTRA_ARGS[@]}" 2>&1 | tee "$BUILD_LOG"
 }
@@ -516,12 +716,12 @@ while :; do
 		break
 	fi
 
-	# 1. Check transient download / index fetch failures BEFORE stripping any packages
+	# 1. Check transient download/index failures BEFORE skipping any packages
 	if download_failure_in_log "$BUILD_LOG"; then
 		if [ "$download_retry" -lt "$MAX_DOWNLOAD_RETRIES" ]; then
 			download_retry=$((download_retry + 1))
 			log "WARNING: transient download/index failure, retrying build (${download_retry}/${MAX_DOWNLOAD_RETRIES})"
-			sleep $((download_retry * 15))
+			sleep "$((download_retry * 15))"
 			continue
 		fi
 		die "Persistent download/index failure after ${MAX_DOWNLOAD_RETRIES} retries. See ${BUILD_LOG}"
@@ -565,7 +765,6 @@ while :; do
 		fi
 	done
 
-	# Exclude conflicting target-default packages (e.g. kmods pulled by DEVICE_PACKAGES)
 	for pkg in "${conflict_pkgs[@]}"; do
 		if ! array_contains "-${pkg}" "${kept[@]}"; then
 			kept+=("-${pkg}")
@@ -607,21 +806,17 @@ done
 
 if [ "${#SKIPPED_PACKAGES[@]}" -gt 0 ]; then
 	log "WARNING: Firmware built without unavailable package(s): ${SKIPPED_PACKAGES[*]}"
+	if [ -n "${GITHUB_ACTIONS:-}" ]; then
+		printf '::warning title=Skipped Packages (%s)::%s\n' "$PROFILE" "${SKIPPED_PACKAGES[*]}"
+	fi
 fi
 
-[ -d "$IB_BIN_DIR" ] || die "Output directory not found: ${IB_BIN_DIR}"
+[ -d "$PROFILE_BIN_DIR" ] || die "Output directory not found: ${PROFILE_BIN_DIR}"
 
-PLATFORM_LABEL="$(printf '%s\n' "$PROFILE" | sed 's/^friendlyarm_nanopi-/nanopi-/; s/^generic$/x86-64/')"
-
-if [ "$TARGET" = "x86" ]; then
-	MATCH_PATTERN="*-${PROFILE}-*combined-efi.img.gz"
-else
-	MATCH_PATTERN="*-${PROFILE}-*sysupgrade.img.gz"
-fi
-
-# Clean stale outputs for this upstream + platform before copying new images
+# Clean stale outputs for this upstream + platform before copying new images & checksums
 rm -f "${OUTPUT_DIR}/${UPSTREAM}-${PLATFORM_LABEL}-"*
 
+SAVED_ROWS=()
 saved_count=0
 while IFS= read -r img; do
 	[ -n "$img" ] || continue
@@ -631,10 +826,36 @@ while IFS= read -r img; do
 	clean_suffix="$(printf '%s\n' "$fname" | sed -E "s/^${escaped_prefix}(.*-)?${escaped_mid}//")"
 	out_name="${UPSTREAM}-${PLATFORM_LABEL}-${VERSION}-${BUILD_DATE}-${clean_suffix}"
 	cp -f "$img" "${OUTPUT_DIR}/${out_name}"
-	log "Saved: ${out_name}"
+	(
+		cd "$OUTPUT_DIR"
+		sha256sum "$out_name" > "${out_name}.sha256"
+	)
+	img_size="$(du -h "${OUTPUT_DIR}/${out_name}" | awk '{print $1}')"
+	img_sha="$(awk '{print $1}' "${OUTPUT_DIR}/${out_name}.sha256")"
+	SAVED_ROWS+=("| \`${out_name}\` | ${img_size} | \`${img_sha}\` |")
+	log "Saved: ${out_name} (${img_size}, sha256=${img_sha:0:12}...)"
 	saved_count=$((saved_count + 1))
-done < <(find "$IB_BIN_DIR" -maxdepth 1 -type f -name "$MATCH_PATTERN" | sort)
+done < <(find "$PROFILE_BIN_DIR" -maxdepth 2 -type f -name "$MATCH_PATTERN" | sort)
 
-[ "$saved_count" -gt 0 ] || die "No firmware image matched '${MATCH_PATTERN}' in ${IB_BIN_DIR}"
+[ "$saved_count" -gt 0 ] || die "No firmware image matched '${MATCH_PATTERN}' in ${PROFILE_BIN_DIR}"
+
+kernel_ver="$(grep -m1 -oE 'kernel-[0-9]+\.[0-9]+\.[0-9]+' "$BUILD_LOG" 2>/dev/null | sed 's/^kernel-//' || true)"
+[ -n "$kernel_ver" ] || kernel_ver="unknown"
+
+if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+	{
+		printf '### Build Summary: %s (%s %s)\n\n' "$PLATFORM_LABEL" "$UPSTREAM" "$VERSION"
+		printf -- '- **Target / Profile**: `%s/%s` / `%s`\n' "$TARGET" "$SUBTARGET" "$PROFILE"
+		printf -- '- **Kernel**: `%s` | **Rootfs**: `%s MiB` | **Revision**: `%s`\n' "$kernel_ver" "$ROOTFS_PARTSIZE" "$OPIB_REVISION"
+		if [ "${#SKIPPED_PACKAGES[@]}" -gt 0 ]; then
+			printf -- '- **Skipped Packages**: `%s`\n' "${SKIPPED_PACKAGES[*]}"
+		else
+			printf -- '- **Skipped Packages**: none\n'
+		fi
+		printf '\n| Artifact | Size | SHA-256 |\n| :--- | :---: | :--- |\n'
+		printf '%s\n' "${SAVED_ROWS[@]}"
+		printf '\n'
+	} >> "$GITHUB_STEP_SUMMARY"
+fi
 
 log "Build completed successfully for ${PROFILE} (${saved_count} image(s))."

@@ -52,7 +52,8 @@ wan_physical_ports() {
 	[ -n "$wan_dev" ] || return 0
 	wan_sec="$(find_device_section "$wan_dev")"
 	if [ -n "$wan_sec" ]; then
-		for p in $(uci -q get "network.${wan_sec}.ports"); do
+		wan_ports_list="$(uci -q get "network.${wan_sec}.ports")"
+		for p in $wan_ports_list; do
 			printf '%s ' "${p%%.*}"
 		done
 	else

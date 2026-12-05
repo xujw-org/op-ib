@@ -1,14 +1,13 @@
 name: Keepalive
 
 # GitHub disables scheduled workflows in public repositories after 60 days
-# without repository activity. Re-enabling a workflow through the API resets
-# that timer, so this job pings every workflow that must keep its schedule.
-# A real (empty) commit every 45 idle days is the fallback: commits are known
-# to count as activity, the API behavior is not officially documented.
+# without repository activity. Re-enabling scheduled workflows via the API plus
+# an empty commit fallback after 45 idle days keeps schedules active with minimal
+# CI noise (twice a month instead of daily).
 
 on:
   schedule:
-    - cron: '23 4 * * *'
+    - cron: '23 4 1,15 * *'
   workflow_dispatch:
 
 permissions:
@@ -31,13 +30,12 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # Explicit list on purpose: enabling every workflow would also
-          # re-enable ones disabled by hand.
-          for wf in Keepalive.yml X86-OpenWrt.yml X86-ImmortalWrt.yml X86-iStoreOS.yml Cleaning.yml Cleanup-Release-Assets.yml; do
-            if gh api -X PUT "repos/${GITHUB_REPOSITORY}/actions/workflows/${wf}/enable" >/dev/null 2>&1; then
+          # Explicit list so manually disabled workflows are never re-enabled unexpectedly.
+          for wf in Keepalive.yml X86-OpenWrt.yml X86-ImmortalWrt.yml X86-iStoreOS.yml Maintenance.yml; do
+            if err="$(gh api -X PUT "repos/${GITHUB_REPOSITORY}/actions/workflows/${wf}/enable" 2>&1)"; then
               echo "enabled ${wf}"
             else
-              echo "WARNING: could not enable ${wf}"
+              echo "::warning::could not enable ${wf}: ${err}"
             fi
           done
 
@@ -47,13 +45,17 @@ jobs:
       - name: Create a keepalive commit after 45 idle days
         shell: bash
         run: |
-          last=$(git log -1 --format=%ct)
-          idle_days=$(( ($(date +%s) - last) / 86400 ))
+          last="$(git log -1 --format=%ct)"
+          idle_days="$(( ($(date +%s) - last) / 86400 ))"
           echo "last commit: ${idle_days} day(s) ago"
           if [ "$idle_days" -lt 45 ]; then
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git pull --rebase origin "$GITHUB_REF_NAME"
           git commit --allow-empty -m "chore(ci): keep scheduled workflows alive"
-          git push
+          if ! git push origin "HEAD:${GITHUB_REF_NAME}"; then
+            echo "::warning::git push rejected (if branch protection is enabled on ${GITHUB_REF_NAME}, allow github-actions[bot] or configure a dedicated keepalive token)"
+            exit 1
+          fi

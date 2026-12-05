@@ -1,0 +1,130 @@
+name: Lint
+
+on:
+  push:
+    branches:
+      - '25.12'
+      - main
+      - master
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lint-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Static checks (ShellCheck, actionlint, profiles, EOL & modes)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout Source
+        uses: actions/checkout@v6
+
+      - name: Run ShellCheck on scripts and runtime overlay
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v shellcheck >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq --no-install-recommends shellcheck
+          fi
+          shellcheck -s bash scripts/build.sh scripts/resolve-version.sh
+          shellcheck -s sh \
+            files/usr/bin/fuck \
+            files/etc/rc.local \
+            files/etc/init.d/opib-tuning \
+            files/etc/hotplug.d/net/01-maximize_nic_rx_tx_buffers \
+            files/etc/uci-defaults/*
+
+      - name: Run actionlint (SHA-256 pinned v1.7.12)
+        shell: bash
+        run: |
+          set -euo pipefail
+          ver="1.7.12"
+          sha="8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          curl -fsSL --connect-timeout 10 --max-time 60 --retry 3 \
+            "https://github.com/rhysd/actionlint/releases/download/v${ver}/actionlint_${ver}_linux_amd64.tar.gz" \
+            -o "${tmp}/actionlint.tar.gz"
+          printf '%s  %s\n' "$sha" "${tmp}/actionlint.tar.gz" | sha256sum -c -
+          tar -xzf "${tmp}/actionlint.tar.gz" -C "$tmp" actionlint
+          "${tmp}/actionlint"
+
+      - name: Validate profiles, LF line endings, and git executable modes
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json
+          import pathlib
+          import subprocess
+          import sys
+
+          root = pathlib.Path(".")
+          errors = []
+
+          # 1. Validate profiles/targets.json schema and referenced package profiles
+          targets = json.loads((root / "profiles/targets.json").read_text(encoding="utf-8"))
+          required_keys = {"name", "target", "subtarget", "arch", "profile", "platform_label", "packages_profile", "default_partsize", "image_glob", "upstreams"}
+          names = set()
+          for entry in targets:
+              missing = required_keys - set(entry.keys())
+              if missing:
+                  errors.append(f"targets.json entry missing keys {missing}: {entry}")
+              if entry["name"] in names:
+                  errors.append(f"targets.json duplicate name: {entry['name']}")
+              names.add(entry["name"])
+              pkg_file = root / "profiles" / entry["packages_profile"]
+              if not pkg_file.is_file():
+                  errors.append(f"targets.json references missing profile: {pkg_file}")
+
+          # 2. Check duplicate tokens inside every package list file
+          profile_files = (
+              list((root / "profiles").glob("packages.*"))
+              + list((root / "profiles").glob("upstream.*"))
+              + list((root / "profiles/features").glob("*.list"))
+          )
+          for pf in sorted(profile_files):
+              seen = set()
+              for lineno, raw in enumerate(pf.read_text(encoding="utf-8").splitlines(), 1):
+                  cleaned = raw.split("#", 1)[0].strip()
+                  for tok in cleaned.split():
+                      if tok in seen:
+                          errors.append(f"{pf}:{lineno}: duplicate package entry '{tok}'")
+                      seen.add(tok)
+
+          # 3. Verify 0 CRLF across all tracked files
+          tracked = subprocess.check_output(["git", "ls-files"], text=True).splitlines()
+          for rel in tracked:
+              p = root / rel
+              if p.is_file() and b"\r\n" in p.read_bytes():
+                  errors.append(f"{rel}: contains CRLF line endings")
+
+          # 4. Verify executable git mode (100755) on all scripts and overlay executables
+          modes = {}
+          for line in subprocess.check_output(["git", "ls-files", "-s"], text=True).splitlines():
+              meta, path = line.split("\t", 1)
+              modes[path] = meta.split()[0]
+
+          for path, mode in sorted(modes.items()):
+              must_exec = (
+                  (path.startswith("scripts/") and path.endswith(".sh"))
+                  or path.startswith("files/usr/bin/")
+                  or path.startswith("files/etc/init.d/")
+                  or path.startswith("files/etc/uci-defaults/")
+                  or path == "files/etc/rc.local"
+              )
+              if must_exec and mode != "100755":
+                  errors.append(f"{path}: expected git mode 100755, got {mode}")
+
+          if errors:
+              for e in errors:
+                  print(f"::error::{e}", file=sys.stderr)
+              sys.exit(1)
+          print(f"Repository integrity checks passed ({len(targets)} targets, {len(profile_files)} profile lists, {len(tracked)} tracked files).")
+          PY

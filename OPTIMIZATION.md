@@ -31,13 +31,13 @@
 | # | 议题 | 现状与矛盾 | 可选方案 | 已拍板结论 |
 | :-: | :--- | :--- | :--- | :--- |
 | **D1** | **`99-ttyd` 免密 Root Shell vs 安全性** | `files/etc/uci-defaults/99-ttyd` 默认 `/bin/sh -l` 监听 `@lan:7681` 且无 `check_origin='1'`，存在局域网零认证接管与浏览器跨站 WebSocket 劫持（CSWSH）风险。 | **A（推荐）**：默认改为 `command='/bin/login'` + `check_origin='1'`，保留配置升级不覆写；<br>**B**：仅监听 `127.0.0.1` 经 LuCI 鉴权反代；<br>**C**：维持免密，但强制补 `check_origin='1'`、首次初始化哨兵并在文档显式警示风险。 | **已选 A（第一批已落地）**：改为 `/bin/login` + `check_origin='1'` 与首次初始化哨兵（见 P0-7、P0-8）。 |
-| **D2** | **移除 `addition-trans-zh` 后的中文界面 / 时区 / 国内 NTP 策略** | `addition-trans-zh` 已删且 ImmortalWrt 排除 `-default-settings-chn`，`README.md:14` 仍宣称“首次开机初始化中文环境、国内 NTP 与镜像源”，而 `packages.common:7-29` 仍预装 23 个 `luci-i18n-*-zh-cn` 但无初始化脚本。 | **A（推荐）**：新增带升级哨兵的 `zzz-05-opib-locale`，首次开机写入 `luci.main.lang='zh_cn'`、`Asia/Shanghai` 与国内 NTP，并按实情修正镜像源描述；<br>**B**：放弃开箱中文化，删减冗余文档承诺并评估精简语言包。 | **已选 A（第三批落地）**：新增首启中文化、时区与国内 NTP 脚本（见 P2-4）。 |
-| **D3** | **4 套代理核心全量内置 vs 可选分层** | `packages.common:32-38` 对含 1GB RAM NanoPi 在内的全部设备同时内置 `homeproxy`（sing-box）、`nikki`（mihomo）、`dae`、`honk` 与 `vmlinux-btf`，额外增加 80–120 MB rootfs 且易冲突。 | **A（推荐）**：拆为 `profiles/features/proxy-*.list`，提供默认精简核心（或 1–2 套）+ 按需构建/参数选择；<br>**B**：仅 x86 保留全量，ARM64（NanoPi）默认精简；<br>**C**：维持全量，但明确文档提醒互斥且严格做 `vmlinux-btf` 内核 ABI 校验。 | **已选 C（第三批落地）**：全平台维持 4 套全量内置，仅修复 ImmortalWrt `-vmlinux-btf`、离线 BTF 软链与 ABI 校验并补齐互斥文档（见 P1-9）。 |
+| **D2** | **移除 `addition-trans-zh` 后的中文界面 / 时区 / 国内 NTP 策略** | `addition-trans-zh` 已删且 ImmortalWrt 排除 `-default-settings-chn`，`README.md:14` 仍宣称“首次开机初始化中文环境、国内 NTP 与镜像源”，而 `packages.common:7-29` 仍预装 23 个 `luci-i18n-*-zh-cn` 但无初始化脚本。 | **A（推荐）**：新增带升级哨兵的 `zzz-05-opib-locale`，首次开机写入 `luci.main.lang='zh_cn'`、`Asia/Shanghai` 与国内 NTP，并按实情修正镜像源描述；<br>**B**：放弃开箱中文化，删减冗余文档承诺并评估精简语言包。 | **已选 A（第三批已落地）**：新增 `zzz-05-opib-locale` 首启初始化中文、时区、国内 NTP 与 `redirect_https='0'`（见 P2-4）。 |
+| **D3** | **4 套代理核心全量内置 vs 可选分层** | `packages.common:32-38` 对含 1GB RAM NanoPi 在内的全部设备同时内置 `homeproxy`（sing-box）、`nikki`（mihomo）、`dae`、`honk` 与 `vmlinux-btf`，额外增加 80–120 MB rootfs 且易冲突。 | **A（推荐）**：拆为 `profiles/features/proxy-*.list`，提供默认精简核心（或 1–2 套）+ 按需构建/参数选择；<br>**B**：仅 x86 保留全量，ARM64（NanoPi）默认精简；<br>**C**：维持全量，但明确文档提醒互斥且严格做 `vmlinux-btf` 内核 ABI 校验。 | **已选 C（第三批已落地）**：全平台维持 4 套全量内置，已落地 ImmortalWrt `-vmlinux-btf`、离线 BTF 软链、ABI 校验与互斥文档（见 P1-9）。 |
 | **D4** | **ImmortalWrt 上 `nft_fullcone` 与 `luci-app-flowcone` 分工与文档纠偏** | `OpenWrt-Add` 打包的 `flowcone.config` 默认 `option enable_v4 '1'` 开机自启（`START=99`，注入 `10-flowcone.nft` pre-chain 与 TCX eBPF），与 ImmortalWrt 上 `99-fullcone` 开启的原生 `nft_fullcone`（同为 UDP Full-Cone NAT）开箱即**双重并发生效**；`README.md:17` 对两者协议分工描述与实际相反。 | **A（推荐）**：ImmortalWrt 默认仅启用原生 `nft_fullcone`（或 `fullcone='2'` 按 zone 启用）并默认不启用/不预装 `flowcone`，OpenWrt/iStoreOS 使用 `flowcone`；<br>**B**：全上游统一使用 `flowcone`，移除 `99-fullcone`。 | **已选 A（第二批已落地）**：ImmortalWrt 仅用原生 `nft_fullcone`（排除 `flowcone`），OpenWrt 与 iStoreOS 使用 `flowcone`，第三批同步修正文档（见 P2-12、P2-4）。 |
 | **D5** | **x86 Linux 6.12 上 `kmod-r8125` vs 主线 `kmod-r8169`** | `packages.x86_64:11-12` 同时包含 `kmod-r8169` 与 `kmod-r8125`，在 Linux 6.12 上共同匹配 RTL8125 PCI ID（`10ec:8125`）存在探针竞争，且 ImmortalWrt 的 `Device/generic` 原生内置 `kmod-r8125`/`kmod-r8168`，叠加 `OpenWrt-Add` 置顶触发 ABI 冲突后被反向排除。 | **A（推荐）**：6.12 上统一使用主线 `kmod-r8169` + 固件，移除 `kmod-r8125` 并显式传入 `-kmod-r8125 -kmod-r8168`（仅从 `packages.x86_64` 删除无法剥离 ImmortalWrt 目标默认包）；<br>**B**：保留 out-of-tree `kmod-r8125`，隔离第三方源仅从各上游官方源安装并处理与 `r8169` 的驱动竞争。 | **已选 A（第二批已落地）**：统一使用主线 `kmod-r8169` 并显式排除 `-kmod-r8125 -kmod-r8168`，同时将第三方源后置（见 P1-6）。 |
 | **D6** | **`/usr/bin/fuck`（`clean-overlay.sh`）重构入库 vs 回归原生 `firstboot`** | `scripts/build.sh:177-180` 拉取的 `clean-overlay.sh` 无交互确认、挂载态直接删 `/overlay/work`、误删 `/overlay/upper/etc/uci-defaults` whiteout 引发重启后 `99-*` 复活覆写网络并击穿 `system` 哨兵，且漏保 `/etc/dropbear` 与 `/etc/homeproxy`。 | **A（推荐）**：收归 `files/usr/bin/fuck` 自主维护，补交互确认/`-y`、保留 `work` 与 `uci-defaults` whiteout 及 `dropbear`/`system`/`homeproxy`；<br>**B**：移除 `/usr/bin/fuck`，文档引导使用 OpenWrt 标准 `firstboot -y && reboot` 或保留配置 `sysupgrade`。 | **已选 A（第二批已落地）**：收归 `files/usr/bin/fuck` 重写修复并移除构建期远端脚本下载（见 P0-10）。 |
 
-> 另已拍板：**P2-6** 仅构建 `squashfs` 镜像（禁用 `ext4`）；**P2-13** 补装 `luci-ssl`（保持 `redirect_https='0'` 兼顾 HTTP/HTTPS）。
+> 另已拍板：**P2-6** 仅构建 `squashfs` 镜像（禁用 `ext4`，第二批已落地）；**P2-13** 补装 `luci-ssl`（保持 `redirect_https='0'` 兼顾 HTTP/HTTPS，第三批已落地）。
 
 ---
 
@@ -173,7 +173,7 @@
   - **预期收益**：消除文档提示与脚本行为割裂导致的误用与静默残缺固件。
   - **工作量/风险**：低（显式拒绝）/ 中（双栈兼容）。
 
-- [ ] **P1-9：拆分 4 套冗余代理核心，修复 `vmlinux-btf` 离线安装软链缺失与三上游 eBPF 能力错配**
+- [x] **P1-9：拆分 4 套冗余代理核心，修复 `vmlinux-btf` 离线安装软链缺失与三上游 eBPF 能力错配**
   - **涉及文件**：`profiles/packages.common:32-38`、`scripts/build.sh:199-204`、`files/etc/init.d/opib-tuning`（规划新增）
   - **现状与根因**：① 所有设备（含 1GB RAM 的 NanoPi R2S/R2C）全量内置 `luci-app-homeproxy`、`luci-app-nikki`、`dae`、`honk`（`luci-app-daeuniverse`）与 `vmlinux-btf`，额外占用 80–120 MB rootfs 且并发启用易引发端口/nftables/eBPF hook 冲突；② `OpenWrt-Add` 的 `vmlinux-btf` 在 ImageBuilder 离线安装（`IPKG_INSTROOT` 非空）时跳过创建运行期 `/usr/lib/debug/boot/vmlinux-$(uname -r)` 软链，而 `libbpf` 仅自动查找带 `$(uname -r)` 的版本化路径（不读裸 `vmlinux`），一旦路由器实际内核号与编译该包的 SDK 小版本不同（如 iStoreOS 或点版本差异），CO-RE 加载将直接失败；③ ImmortalWrt 25.12 官方内核已开启 `CONFIG_KERNEL_DEBUG_INFO_BTF=y`（自带 `/sys/kernel/btf/vmlinux`），再装面向 OpenWrt 编译的 `vmlinux-btf` 纯属冗余；④ 官方 OpenWrt 25.12 预编译内核默认未开启 `CONFIG_KERNEL_BPF_EVENTS` 与 `CONFIG_KERNEL_KPROBES`（`dae`/`honk` 基于 kprobe/tracepoint 的进程名分流 `pname` 等能力依赖这两项，ImmortalWrt 已开启）。
   - **具体优化方案**：按权衡项 **D3** 将代理套件拆为可选特性层（`profiles/features/proxy-*.list`）；在 ImmortalWrt 上显式排除 `-vmlinux-btf`；在启动脚本（如 `opib-tuning`）中检测 `[ ! -e /sys/kernel/btf/vmlinux ] && [ -f /usr/lib/debug/boot/vmlinux ]` 时自动补建 `ln -sf vmlinux "/usr/lib/debug/boot/vmlinux-$(uname -r)"`；核查 `vmlinux-btf` 跨上游内核 ABI 一致性并在文档清晰标注 OpenWrt 与 ImmortalWrt 的 eBPF 内核特性差异。
@@ -238,35 +238,35 @@
 
 ### P2 — 架构精简、可维护性与配置纠偏
 
-- [ ] **P2-1：收敛冗余 Workflow 架构并统一清理/保留策略**
+- [x] **P2-1：收敛冗余 Workflow 架构并统一清理/保留策略**
   - **涉及文件**：`.github/workflows/R{2S,2C,3S,4S}-OpenWrt.yml:1-19`、`.github/workflows/Cleaning.yml:22-41`、`.github/workflows/Cleanup-Release-Assets.yml:1-72`、`.github/workflows/OpenWrt-Matrix.yml:167`
   - **现状与根因**：① 4 个 NanoPi 工作流的 `schedule` 均被注释，沦为与 `OpenWrt-Matrix.yml` 功能完全重叠的手动薄壳；② `Cleaning.yml`（周一 01:01，3 个独立 runner）与 `Cleanup-Release-Assets.yml`（周一 01:30，1 个 runner）割裂；③ `Cleaning.yml:28` 删 3 天前 Artifact 与 `OpenWrt-Matrix.yml:167` 的 `retention-days: 7` 直接矛盾，且 `retain_days: 3` 过短会把周任务与 3 天周期构建日志提前清空。
   - **具体优化方案**：将 4 个 NanoPi 入口合并为单个 `NanoPi-OpenWrt.yml`（`choice` 选 R2S/R2C/R3S/R4S/ALL）或直接由 `OpenWrt-Matrix.yml` 承担；将两个清理流合并为单一 `Maintenance.yml`；Artifact 保留期统一交由 `upload-artifact` 的 `retention-days`，workflow 运行日志保留期放宽至 `14–30` 天。
   - **预期收益**：工作流从 11 个精简至 6–7 个，消除策略冲突与多余 runner 消耗。
   - **工作量/风险**：中 / 低（同步更新 `Keepalive.yml` 与 `README.md`）。
 
-- [ ] **P2-2：降低 `Keepalive.yml` 频率、保留错误输出并关注分支保护兼容性**
+- [x] **P2-2：降低 `Keepalive.yml` 频率、保留错误输出并关注分支保护兼容性**
   - **涉及文件**：`.github/workflows/Keepalive.yml:11, 30-35, 38-39, 53`
   - **现状与根因**：针对 GitHub 60 天失活阈值（45 天判定）每天运行并 checkout 一次（365 次/年），制造大量噪音；第 31 行 `>/dev/null 2>&1` 吞掉 `gh api` 的 403/404 诊断；第 30 行硬编码文件名列表在工作流调整后易失步；若 `25.12` 分支日后开启保护，第 53 行 `GITHUB_TOKEN` 直接 `git push` 会失败。
   - **具体优化方案**：将 cron 降至双周或每周（如 `'23 4 1,15 * *'`，降频 ~93%）；保留 stderr 便于排错；动态筛选含 `schedule` 的活跃 workflow 或与精简后清单同步；补充与分支保护兼容的说明/策略。
   - **预期收益**：大幅减少无效 CI 记录，异常可见。
   - **工作量/风险**：极低 / 极低。
 
-- [ ] **P2-3：补齐固件 SHA256 校验、`$GITHUB_STEP_SUMMARY` 可观测性与 CI 干跑发布开关** *(跨层合并)*
+- [x] **P2-3：补齐固件 SHA256 校验、`$GITHUB_STEP_SUMMARY` 可观测性与 CI 干跑发布开关** *(跨层合并)*
   - **涉及文件**：`.github/workflows/OpenWrt-Matrix.yml:20-39, 160-199`、`scripts/build.sh:311-313, 326-334`、`.gitignore:5-6`
   - **现状与根因**：① `.gitignore` 已预留 `*.sha256`/`*.sha256sum`，但构建与 CI 均未生成或发布校验文件；② 被跳过的包仅打一行普通日志（`build.sh:311-313`），缺少 `::warning::` 与 `$GITHUB_STEP_SUMMARY` 汇总，排查缺包需翻数百行日志；③ 手动 `workflow_dispatch` 无法跳过发布（172 行仅排除 PR），调试构建会直接写入正式 Release；④ 第 36 行 `version` 输入提示只写 OpenWrt，未说明 ImmortalWrt 与 iStoreOS（始终 `snapshot`）行为。
   - **具体优化方案**：在产物阶段生成 `.sha256`（或 `sha256sums.txt`）一并上传至 Artifact 与 Release；将解析版本、内核版本、产物大小/SHA256、跳过包清单写入 `$GITHUB_STEP_SUMMARY` 与 `::warning::`；为 `workflow_dispatch` 增加 `publish` 布尔开关支持安全测试构建；修正第 36 行提示文案。
   - **预期收益**：用户刷机可校验完整性，构建透明度与维护调试安全性显著提升。
   - **工作量/风险**：低 / 极低。
 
-- [ ] **P2-4：修正 `README.md` 多处过时/失实描述并闭环中文、时区与 NTP 默认策略** *(跨层合并)*
+- [x] **P2-4：修正 `README.md` 多处过时/失实描述并闭环中文、时区与 NTP 默认策略** *(跨层合并)*
   - **涉及文件**：`README.md:14-17, 48-58, 64, 82-95`、`scripts/build.sh:203`、`profiles/packages.common:7-29`
   - **现状与根因**：① 第 14 行仍声称“首次开机初始化中文环境、国内 NTP 与镜像源”，但 `addition-trans-zh` 已删、ImmortalWrt 亦排除 `-default-settings-chn`，`files/` 下无初始化脚本，23 个中文语言包未自动激活；② 第 17 行对 `nft_fullcone` 与 `flowcone` 的协议分工描述与实际相反；③ 第 82–95 行遗漏已上线的 `Keepalive.yml`；④ 第 48–58 行未标明 NanoPi 仅手动触发；⑤ 第 64 行本地构建依赖遗漏 `file`/`rsync`/`gawk` 等，第 15 行插件列表遗漏已内置的 `filemanager` 与 `partexp`。
   - **具体优化方案**：按权衡项 **D2**（建议新增带升级哨兵的 `zzz-05-opib-locale` 设 `zh_cn`/`Asia/Shanghai`/国内 NTP）与 **D4** 落定运行时行为，随后逐项校对修订 `README.md` 并与工作流精简保持同步。
   - **预期收益**：消除文档与固件行为割裂，提升可信度与本地构建一次成功率。
   - **工作量/风险**：极低 / 无。
 
-- [ ] **P2-5：新增 Push/PR 轻量 `Lint.yml` 与 `.github/dependabot.yml`**
+- [x] **P2-5：新增 Push/PR 轻量 `Lint.yml` 与 `.github/dependabot.yml`**
   - **涉及文件**：新增 `.github/workflows/Lint.yml`、`.github/dependabot.yml`（对照 `OpenWrt-Matrix.yml:172`）
   - **现状与根因**：`OpenWrt-Matrix.yml:172` 虽留有 `pull_request` 判断，但仓库无任何 PR/Push 自动校验，shell/YAML/配置改动需等正式构建才暴露错误；也无 Dependabot 跟踪已固定的 Actions 更新。
   - **具体优化方案**：新增秒级运行的 `Lint.yml`（`actionlint`、`shellcheck` 扫描 `scripts/` 与 `files/`、检查 `profiles/` 重复项及 LF/可执行权限位）；新增 `.github/dependabot.yml` 定期为 `github-actions` 提 PR。
@@ -287,7 +287,7 @@
   - **预期收益**：非法配置秒级失败，根除空 profile 崩溃、WSL 本地构建坑与未来 ARM 子架构覆盖隐患。
   - **工作量/风险**：低 / 极低。
 
-- [ ] **P2-8：引入声明式分层配置与共享目标元数据 `profiles/targets.json`（含缓存共享隔离、iStoreOS 源与 `-kmod-drm-i915` 显式排除）** *(跨层合并)*
+- [x] **P2-8：引入声明式分层配置与共享目标元数据 `profiles/targets.json`（含缓存共享隔离、iStoreOS 源与 `-kmod-drm-i915` 显式排除）** *(跨层合并)*
   - **涉及文件**：`scripts/build.sh:92-104, 143-154, 199-204, 319-330`、`.github/workflows/OpenWrt-Matrix.yml:107-125`、`profiles/packages.{common,x86_64}`
   - **现状与根因**：① 目标矩阵与映射在 `OpenWrt-Matrix.yml`（108–112 行每项 `"upstream": "openwrt"` 还会被 124 行覆盖）和 `build.sh`（上游专属排除、`PLATFORM_LABEL`、`MATCH_PATTERN`、328 行未转义正则的 `clean_suffix`）两处硬编码；② `WORK_DIR` 含 `${PROFILE}`，本地连编 R2S/R2C/R3S/R4S 重复下解 4 份相同 `rockchip/armv8` ImageBuilder 与 `dl/`——但共享 `IB_DIR` 前必须修复 `321-330` 行 `MATCH_PATTERN="*sysupgrade.img.gz"` 未按 `${PROFILE}` 过滤且未清理 `${IB_BIN_DIR}` 的隐患（否则后编译的 R4S 会扫入残留的 R2S 镜像并冠以 `nanopi-r4s` 前缀，且并发构建会写坏共享 `build_dir/` 与 `tmp/`）；③ `istoreos` 注入 OpenWrt `targets/.../packages/packages.adb`（可能与 iStoreOS 内核 kmod 冲突）且运行时 `/etc/apk/repositories.d/` 未同步上游基础源；④ `packages.x86_64:24-25`（`kmod-drm-i915` + `i915-firmware-dmc`）拖入 15–30 MB DRM/KMS 栈，对 VM/AMD 纯冗余，且经核查 OpenWrt 25.12 `x86/64` `Device/generic` 的 `DEVICE_PACKAGES` 原生已包含 `kmod-drm-i915`，仅从 `packages.x86_64` 删除不会生效；⑤ `packages.common` 将 `luci-i18n-*-zh-cn` 与 `luci-app-*` 分区维护，易遗留孤儿语言包。
   - **具体优化方案**：外置单一目标元数据 `profiles/targets.json` 供 CI 与 `build.sh` 共用；引入 `profiles/upstream.<upstream>` 与 `profiles/features/*.list`（含代理套件、USB 共享、Intel i915 节能层——VM/AMD 精简层须显式传入 `-kmod-drm-i915`）；按 `${UPSTREAM}-${VERSION}-${TARGET}-${SUBTARGET}` 共享 ImageBuilder 与 `dl/` 缓存时，同步将 `MATCH_PATTERN` 收窄为 `*-${PROFILE}-*sysupgrade.img.gz`（x86 同理限定 `${PROFILE}`）、构建前清理该 profile 旧产物并对本地共享目录加 `flock` 文件锁；评估隔离 iStoreOS 构建/运行源；将 `luci-app-*` 与 `-zh-cn` 成对编排并在跳过应用时联动跳过语言包。
@@ -322,7 +322,7 @@
   - **预期收益**：收缩代理监听面、解除脚本硬编码耦合、消除双 Full-Cone 开箱并发干扰。
   - **工作量/风险**：低 / 低。
 
-- [ ] **P2-13：评估补齐 `luci-ssl` 解锁现代浏览器剪贴板 API，并补齐 NanoPi R4S 硬件变体与 SQM/eBPF 交互说明** *(跨层合并)*
+- [x] **P2-13：评估补齐 `luci-ssl` 解锁现代浏览器剪贴板 API，并补齐 NanoPi R4S 硬件变体与 SQM/eBPF 交互说明** *(跨层合并)*
   - **涉及文件**：`profiles/packages.common:2`、`README.md:15-17, 31`
   - **现状与根因**：① 当前仅装 `luci`（未装 `luci-ssl`），用户只能通过纯 HTTP 访问 `http://10.1.1.2`，现代 Chrome/Edge 在非安全上下文禁用 `navigator.clipboard` 与 WebCrypto，影响 `homeproxy`/`nikki`/`daeuniverse`/`wireguard`/`filemanager` 等现代 JS 插件的一键复制与终端粘贴；② OpenWrt 官方 `friendlyarm_nanopi-r4s` 仅适配 **4GB LPDDR4** 版（1GB DDR3 版刷入后卡死在 U-Boot 内存初始化），`README.md:31` 未作醒目提示；③ `luci-app-sqm` 重载重建 `tc qdisc` 时可能影响 `flowcone`/`dae`/`honk` 的 TC eBPF 挂载，`README.md` 缺少使用提示。
   - **具体优化方案**：评估补充 `luci-ssl`（保持 `uhttpd.main.redirect_https='0'` 兼顾 HTTP 与 HTTPS）；在 `README.md` 醒目标注 NanoPi R4S 仅限 4GB LPDDR4 变体，并补充 SQM 重载与 TC eBPF 插件的交互说明。
@@ -340,7 +340,7 @@
   - **预期收益**：仓库更整洁规范，降低日常维护摩擦。
   - **工作量/风险**：极低 / 极低。
 
-- [ ] **P3-2：增强 `scripts/build.sh` 本地调试能力与脚本杂项打磨**
+- [x] **P3-2：增强 `scripts/build.sh` 本地调试能力与脚本杂项打磨**
   - **涉及文件**：`scripts/build.sh:1, 7-17, 38, 110, 326`、`profiles/packages.common:41-42, 70-71`
   - **现状与根因**：本地不支持 `--dry-run`/`--print-config` 预览版本/URL/最终包清单，不支持 `--clean` 与 `EXTRA_PACKAGES` 追加/排除包；38 行 `UPSTREAM_URL` 在 110 行 `istoreos` 分支未复用；326 行 `while read -r` 缺 `IFS=`；`packages.common:41, 70` 显式列出的 `tinyproxy`/`ttyd` 已被对应 `luci-app-*` 依赖。
   - **具体优化方案**：新增 `--dry-run`、`--clean`、`EXTRA_PACKAGES` 支持；复用 `UPSTREAM_URL`、补 `IFS=`；为被依赖包加注释说明或按需精简。
@@ -389,7 +389,7 @@
   - 修改/重构：`.github/workflows/OpenWrt-Matrix.yml`、`.github/workflows/Cleaning.yml`、`.github/workflows/Cleanup-Release-Assets.yml`（可合并为 `Maintenance.yml` 并先 dry-run 验证）
   - 重命名/修改：`files/etc/uci-defaults/99-*` -> `zzz-{10,20,30,40}-opib-*`、`files/etc/rc.local`（留白归还用户）、`files/etc/sysctl.d/99-zram.conf`、`files/etc/hotplug.d/net/01-maximize_nic_rx_tx_buffers`
 
-### 第三批：架构精简与工程体验（分层解耦、自动化门禁与文档闭环）
+### 第三批：架构精简与工程体验（分层解耦、自动化门禁与文档闭环）—— 已完成
 
 - **批次目标**：建立目标元数据单一事实来源与可插拔特性包分层，收敛冗余工作流，补齐 PR 静态检查、Dependabot、SHA256/Job Summary、`luci-ssl` 评估与本地调试能力，并让 `README.md` 与实际固件行为完全一致。
 - **前置拍板**：确认 **D2**（中文/时区/国内 NTP 默认策略）与 **D3**（4 套代理核心分层方式）。

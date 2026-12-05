@@ -15,11 +15,15 @@ on:
         required: false
         type: string
         default: "latest"
+      publish:
+        required: false
+        type: boolean
+        default: true
 
   workflow_dispatch:
     inputs:
       targets:
-        description: "Select target platforms (comma separated, e.g. X86,R2S,R2C,R3S,R4S ; default: X86)"
+        description: "Select target platforms (comma separated, e.g. X86,R2S,R2C,R3S,R4S or ALL ; default: X86)"
         required: false
         type: string
         default: "X86"
@@ -37,6 +41,11 @@ on:
         required: false
         type: string
         default: "latest"
+      publish:
+        description: "Publish built firmware to GitHub Releases (uncheck for artifact-only test build)"
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -79,9 +88,11 @@ jobs:
           resolved="$(./scripts/resolve-version.sh "$upstream" "$req")"
           build_date="$(date -u +%Y-%m-%d)"
           echo "Resolved ${upstream} version: ${resolved} (build_date=${build_date})"
-          echo "upstream=${upstream}" >> "$GITHUB_OUTPUT"
-          echo "version=${resolved}" >> "$GITHUB_OUTPUT"
-          echo "build_date=${build_date}" >> "$GITHUB_OUTPUT"
+          {
+            printf 'upstream=%s\n' "$upstream"
+            printf 'version=%s\n' "$resolved"
+            printf 'build_date=%s\n' "$build_date"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Calculate Target Matrix
         id: set-matrix
@@ -90,39 +101,44 @@ jobs:
           INPUT_TARGETS: ${{ inputs.targets }}
           RESOLVED_UPSTREAM: ${{ steps.resolve-ver.outputs.upstream }}
         run: |
-          all_targets='[
-            {"name": "X86", "target": "x86", "subtarget": "64", "profile": "generic", "packages_profile": "packages.x86_64"},
-            {"name": "R2S", "target": "rockchip", "subtarget": "armv8", "profile": "friendlyarm_nanopi-r2s", "packages_profile": "packages.rockchip"},
-            {"name": "R2C", "target": "rockchip", "subtarget": "armv8", "profile": "friendlyarm_nanopi-r2c", "packages_profile": "packages.rockchip"},
-            {"name": "R3S", "target": "rockchip", "subtarget": "armv8", "profile": "friendlyarm_nanopi-r3s", "packages_profile": "packages.rockchip"},
-            {"name": "R4S", "target": "rockchip", "subtarget": "armv8", "profile": "friendlyarm_nanopi-r4s", "packages_profile": "packages.rockchip"}
-          ]'
-
           inputs_targets="${INPUT_TARGETS:-}"
           inputs_targets="${inputs_targets//，/,}"
           inputs_targets="$(printf '%s' "$inputs_targets" | tr '[:lower:]' '[:upper:]' | tr -d '[:space:]')"
 
-          # Empty input means X86 only; list names explicitly to build more.
+          # Empty input means X86 only; ALL selects every target compatible with upstream.
           [ -n "$inputs_targets" ] || inputs_targets="X86"
-
           inputs_upstream="${RESOLVED_UPSTREAM:-openwrt}"
-          filtered="$(printf '%s\n' "$all_targets" | jq --arg targets "$inputs_targets" --arg upstream "$inputs_upstream" \
-            '[.[] | select(.name as $name | ($targets | split(",") | map(select(length > 0)) | index($name))) | . + {upstream: $upstream}]')"
+
+          if [ "$inputs_targets" = "ALL" ]; then
+            filtered="$(jq --arg upstream "$inputs_upstream" \
+              '[.[] | select(.upstreams | index($upstream)) | {name, target, subtarget, profile, packages_profile, upstream: $upstream}]' \
+              profiles/targets.json)"
+          else
+            unknown="$(jq -r --arg targets "$inputs_targets" \
+              '($targets | split(",") | map(select(length > 0))) - map(.name) | join(",")' \
+              profiles/targets.json)"
+            if [ -n "$unknown" ]; then
+              echo "::error::Unknown target(s): ${unknown}" >&2
+              exit 1
+            fi
+            unsupported="$(jq -r --arg targets "$inputs_targets" --arg upstream "$inputs_upstream" \
+              '[.[] | select(.name as $n | ($targets | split(",") | index($n)) and ((.upstreams | index($upstream)) | not)) | .name] | join(",")' \
+              profiles/targets.json)"
+            if [ -n "$unsupported" ]; then
+              echo "::error::Upstream '${inputs_upstream}' does not support target(s): ${unsupported}" >&2
+              exit 1
+            fi
+            filtered="$(jq --arg targets "$inputs_targets" --arg upstream "$inputs_upstream" \
+              '[.[] | select(.name as $n | ($targets | split(",") | map(select(length > 0)) | index($n))) | {name, target, subtarget, profile, packages_profile, upstream: $upstream}]' \
+              profiles/targets.json)"
+          fi
 
           if [ "$(printf '%s\n' "$filtered" | jq 'length')" -eq 0 ]; then
             echo "::error::No valid targets matched: ${inputs_targets}" >&2
             exit 1
           fi
 
-          if [ "$inputs_upstream" = "istoreos" ]; then
-            bad_targets="$(printf '%s\n' "$filtered" | jq -r '[.[] | select(.target != "x86") | .name] | join(",")')"
-            if [ -n "$bad_targets" ]; then
-              echo "::error::iStoreOS ImageBuilder is x86 only; unsupported target(s): ${bad_targets}" >&2
-              exit 1
-            fi
-          fi
-
-          echo "matrix=$(printf '%s\n' "$filtered" | jq -c '{include: .}')" >> "$GITHUB_OUTPUT"
+          printf 'matrix=%s\n' "$(printf '%s\n' "$filtered" | jq -c '{include: .}')" >> "$GITHUB_OUTPUT"
 
   build:
     name: Build ${{ matrix.name }} (${{ matrix.upstream }} ${{ needs.setup.outputs.version }})
@@ -165,7 +181,7 @@ jobs:
             key="ib-${MATRIX_UPSTREAM}-${BUILD_VERSION}-${MATRIX_TARGET}-${MATRIX_SUBTARGET}"
           fi
           echo "ImageBuilder cache key: ${key}"
-          echo "key=${key}" >> "$GITHUB_OUTPUT"
+          printf 'key=%s\n' "$key" >> "$GITHUB_OUTPUT"
 
       - name: Cache ImageBuilder Archive
         uses: actions/cache@v6
@@ -204,13 +220,14 @@ jobs:
           name: ${{ matrix.upstream }}-${{ matrix.name }}-${{ needs.setup.outputs.version }}
           path: |
             artifact/*.img.gz
+            artifact/*.img.gz.sha256
           if-no-files-found: error
           retention-days: 7
 
   publish:
     name: Publish Release (${{ needs.setup.outputs.upstream }} ${{ needs.setup.outputs.version }})
     needs: [setup, build]
-    if: always() && needs.setup.result == 'success' && !cancelled() && github.event_name != 'pull_request' && github.event_name != 'pull_request_target'
+    if: always() && needs.setup.result == 'success' && !cancelled() && inputs.publish != false && github.event_name != 'pull_request' && github.event_name != 'pull_request_target'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -236,8 +253,9 @@ jobs:
         run: |
           set -euo pipefail
           shopt -s nullglob
-          assets=(release_assets/*.img.gz)
-          if [ "${#assets[@]}" -eq 0 ]; then
+          img_assets=(release_assets/*.img.gz)
+          all_assets=(release_assets/*.img.gz release_assets/*.img.gz.sha256)
+          if [ "${#img_assets[@]}" -eq 0 ]; then
             echo "::error::No firmware artifacts were produced (build result: ${BUILD_RESULT})." >&2
             exit 1
           fi
@@ -256,13 +274,12 @@ jobs:
 
           has_x86=0
           has_nanopi=0
-          for f in "${assets[@]}"; do
+          for f in "${img_assets[@]}"; do
             case "$(basename "$f")" in
               *combined-efi.img.gz) has_x86=1 ;;
               *sysupgrade.img.gz) has_nanopi=1 ;;
             esac
           done
-          # Preserve both descriptions when updating an existing multi-platform release
           existing_assets="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' 2>/dev/null || true)"
           if printf '%s\n' "$existing_assets" | grep -q 'combined-efi\.img\.gz$'; then has_x86=1; fi
           if printf '%s\n' "$existing_assets" | grep -q 'sysupgrade\.img\.gz$'; then has_nanopi=1; fi
@@ -275,12 +292,13 @@ jobs:
               printf -- '- `*squashfs-combined-efi.img.gz`：x86-64 UEFI/BIOS 混合启动镜像（SquashFS）\n'
             fi
             if [ "$has_nanopi" -eq 1 ]; then
-              printf -- '- `*squashfs-sysupgrade.img.gz`：NanoPi ARM64 TF 卡刷机与升级镜像（SquashFS）\n'
+              printf -- '- `*squashfs-sysupgrade.img.gz`：NanoPi ARM64 TF 卡刷机与升级镜像（SquashFS；R4S 仅限 4GB LPDDR4）\n'
             fi
+            printf -- '- `*.img.gz.sha256`：对应镜像的 SHA-256 校验文件（`sha256sum -c`）\n'
             printf '\n### 默认配置\n'
-            printf -- '- 管理地址：http://10.1.1.2\n'
+            printf -- '- 管理地址：`http://10.1.1.2` / `https://10.1.1.2`（HTTP/HTTPS 并存，默认简体中文、`Asia/Shanghai` 与国内 NTP）\n'
             printf -- '- 主机名：使用上游默认\n'
-            printf -- '- ttyd：http://10.1.1.2:7681（需系统登录认证）\n'
+            printf -- '- ttyd：`http://10.1.1.2:7681`（需系统账号密码登录，已启用 Origin 校验）\n'
             printf '\n### 说明\n'
             printf -- '- 资产文件名包含构建日期；同一 tag 下每个硬件平台独立保留最近 3 次构建。\n'
             if [ "$UPSTREAM" = "immortalwrt" ]; then
@@ -288,6 +306,7 @@ jobs:
             else
               printf -- '- Full-Cone NAT：默认使用 FlowCone（eBPF / TCX）提供 UDP Full-Cone NAT。\n'
             fi
+            printf -- '- 代理核心（HomeProxy / Nikki / DAE / Honk）均默认未启用，切勿同时开启多套透明代理。\n'
             printf -- '- 源码合规：本固件基于对应上游开源项目与 https://github.com/QiuSimons/OpenWrt-Add 组装，遵循 GPLv2 / GPLv3 / AGPLv3 协议。\n'
             printf -- '- 问题反馈：https://github.com/%s/issues\n' "$GITHUB_REPOSITORY"
           } > release_notes.md
@@ -303,5 +322,5 @@ jobs:
               --target "$GITHUB_SHA"
           fi
 
-          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" "${assets[@]}" --clobber
-          echo "Published ${#assets[@]} asset(s) to release ${TAG} (commit ${SHORT_SHA})."
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" "${all_assets[@]}" --clobber
+          echo "Published ${#all_assets[@]} asset(s) to release ${TAG} (commit ${SHORT_SHA})."

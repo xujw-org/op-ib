@@ -1,62 +1,58 @@
-# UI
+# UI & Core LuCI Translations
 luci
-luci-theme-vantage
-luci-app-vantage
-
-# Translations
+luci-ssl
 luci-i18n-base-zh-cn
 luci-i18n-firewall-zh-cn
 luci-i18n-package-manager-zh-cn
-luci-i18n-vantage-zh-cn
+luci-theme-vantage
 luci-i18n-vantage-theme-zh-cn
-luci-i18n-homeproxy-zh-cn
-luci-i18n-nikki-zh-cn
-luci-i18n-daeuniverse-zh-cn
-luci-i18n-tinyproxy-zh-cn
-luci-i18n-flowcone-zh-cn
-luci-i18n-sqm-zh-cn
-luci-i18n-natmapt-zh-cn
-luci-i18n-bandix-zh-cn
-luci-i18n-arpbind-zh-cn
-luci-i18n-ap-modem-zh-cn
-luci-i18n-zerotier-zh-cn
-luci-i18n-ddns-zh-cn
-luci-i18n-upnp-zh-cn
-luci-i18n-3cat-zh-cn
-luci-i18n-airconnect-zh-cn
-luci-i18n-filemanager-zh-cn
-luci-i18n-partexp-zh-cn
-luci-i18n-ttyd-zh-cn
+luci-app-vantage
+luci-i18n-vantage-zh-cn
 
-# Proxy & eBPF
+# Proxy & eBPF (all 4 cores kept built-in per D3=C; do not enable simultaneously)
 luci-app-homeproxy
+luci-i18n-homeproxy-zh-cn
 luci-app-nikki
+luci-i18n-nikki-zh-cn
 luci-app-daeuniverse
+luci-i18n-daeuniverse-zh-cn
 honk
 dae
 vmlinux-btf
 luci-app-flowcone
+luci-i18n-flowcone-zh-cn
 
-# Proxy services
+# Local HTTP/HTTPS Proxy (tinyproxy kept explicit alongside luci-app-tinyproxy)
 tinyproxy
 luci-app-tinyproxy
+luci-i18n-tinyproxy-zh-cn
 
 # Network & Routing
 luci-app-sqm
+luci-i18n-sqm-zh-cn
 luci-app-natmapt
+luci-i18n-natmapt-zh-cn
 luci-app-bandix
+luci-i18n-bandix-zh-cn
 luci-app-arpbind
+luci-i18n-arpbind-zh-cn
 luci-app-ap-modem
+luci-i18n-ap-modem-zh-cn
 
 # VPN & Services
 luci-proto-wireguard
 qrencode
 luci-app-zerotier
+luci-i18n-zerotier-zh-cn
 luci-app-ddns
+luci-i18n-ddns-zh-cn
 ddns-scripts-cloudflare
 luci-app-upnp
+luci-i18n-upnp-zh-cn
 luci-app-3cat
+luci-i18n-3cat-zh-cn
 luci-app-airconnect
+luci-i18n-airconnect-zh-cn
 
 # System & Filesystem
 ethtool
@@ -66,17 +62,16 @@ kmod-tcp-bbr
 zram-swap
 irqbalance
 luci-app-filemanager
+luci-i18n-filemanager-zh-cn
 luci-app-partexp
+luci-i18n-partexp-zh-cn
 
-# Terminal
+# Terminal (ttyd kept explicit alongside luci-app-ttyd)
 ttyd
 luci-app-ttyd
+luci-i18n-ttyd-zh-cn
 
-# USB Tethering
-# kmod-usb-net-rndis
-# kmod-usb-net-ipheth
-# usbmuxd
-# kmod-usb-net-cdc-ether
+# Optional features are in profiles/features/*.list (e.g. FEATURES=usb-tethering,no-igpu)
 
 # Base Packages
 -dnsmasq

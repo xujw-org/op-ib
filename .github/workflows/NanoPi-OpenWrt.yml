@@ -1,0 +1,42 @@
+name: NanoPi-OpenWrt
+
+on:
+  workflow_dispatch:
+    inputs:
+      board:
+        description: "NanoPi board to build (ALL builds R2S, R2C, R3S, and R4S)"
+        required: false
+        type: choice
+        options:
+          - ALL
+          - R4S
+          - R3S
+          - R2S
+          - R2C
+        default: ALL
+      version:
+        description: "OpenWrt 25.x version or series (e.g. 25.12.6, 25.12, or latest)"
+        required: false
+        type: string
+        default: "latest"
+      publish:
+        description: "Publish built firmware to GitHub Releases (uncheck for artifact-only test build)"
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: caller-nanopi-openwrt-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    uses: ./.github/workflows/OpenWrt-Matrix.yml
+    with:
+      targets: ${{ inputs.board == 'ALL' && 'R2S,R2C,R3S,R4S' || inputs.board || 'R2S,R2C,R3S,R4S' }}
+      upstream: "openwrt"
+      version: ${{ inputs.version || 'latest' }}
+      publish: ${{ inputs.publish != false }}

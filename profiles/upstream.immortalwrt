@@ -1,0 +1,9 @@
+# ImmortalWrt ships conflicting default-settings / rtl8152-vendor packages,
+# built-in kernel BTF (/sys/kernel/btf/vmlinux), and native firewall4 nft_fullcone.
+-default-settings
+-default-settings-chn
+-kmod-usb-net-rtl8152-vendor
+-luci-app-flowcone
+-luci-i18n-flowcone-zh-cn
+-flowcone
+-vmlinux-btf
