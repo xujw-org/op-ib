@@ -54,7 +54,7 @@ jobs:
             -o "${tmp}/actionlint.tar.gz"
           printf '%s  %s\n' "$sha" "${tmp}/actionlint.tar.gz" | sha256sum -c -
           tar -xzf "${tmp}/actionlint.tar.gz" -C "$tmp" actionlint
-          "${tmp}/actionlint"
+          "${tmp}/actionlint" .github/workflows/*.yml
 
       - name: Validate profiles, LF line endings, and git executable modes
         shell: bash

@@ -284,6 +284,7 @@ jobs:
           if printf '%s\n' "$existing_assets" | grep -q 'combined-efi\.img\.gz$'; then has_x86=1; fi
           if printf '%s\n' "$existing_assets" | grep -q 'sysupgrade\.img\.gz$'; then has_nanopi=1; fi
 
+          # shellcheck disable=SC2016
           {
             printf '## op-ib %s %s\n\n' "$UPSTREAM" "$VERSION"
             printf '基于 %s 官方 ImageBuilder 构建的固件（最近构建日期：%s，提交：`%s`）。\n\n' "$UPSTREAM" "$BUILD_DATE" "$SHORT_SHA"

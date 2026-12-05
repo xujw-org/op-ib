@@ -268,7 +268,10 @@ for item in entries:
 }
 
 if [ "${OPIB_BUILD_SOURCE_ONLY:-0}" = "1" ]; then
-	return 0 2>/dev/null || exit 0
+	if [ "${BASH_SOURCE[0]}" != "$0" ]; then
+		return 0
+	fi
+	exit 0
 fi
 
 DRY_RUN=0
@@ -821,7 +824,9 @@ saved_count=0
 while IFS= read -r img; do
 	[ -n "$img" ] || continue
 	fname="$(basename "$img")"
+	# shellcheck disable=SC2016
 	escaped_prefix="$(printf '%s' "${UPSTREAM}-" | sed 's/[.[\*^$()+?{|]/\\&/g')"
+	# shellcheck disable=SC2016
 	escaped_mid="$(printf '%s' "${TARGET}-${SUBTARGET}-${PROFILE}-" | sed 's/[.[\*^$()+?{|]/\\&/g')"
 	clean_suffix="$(printf '%s\n' "$fname" | sed -E "s/^${escaped_prefix}(.*-)?${escaped_mid}//")"
 	out_name="${UPSTREAM}-${PLATFORM_LABEL}-${VERSION}-${BUILD_DATE}-${clean_suffix}"
@@ -843,6 +848,7 @@ kernel_ver="$(grep -m1 -oE 'kernel-[0-9]+\.[0-9]+\.[0-9]+' "$BUILD_LOG" 2>/dev/n
 [ -n "$kernel_ver" ] || kernel_ver="unknown"
 
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+	# shellcheck disable=SC2016
 	{
 		printf '### Build Summary: %s (%s %s)\n\n' "$PLATFORM_LABEL" "$UPSTREAM" "$VERSION"
 		printf -- '- **Target / Profile**: `%s/%s` / `%s`\n' "$TARGET" "$SUBTARGET" "$PROFILE"
