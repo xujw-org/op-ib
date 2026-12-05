@@ -489,12 +489,16 @@ log "Using ${UPSTREAM} release: ${VERSION} (ROOTFS_PARTSIZE=${ROOTFS_PARTSIZE}M,
 IB_ARCHIVE="${ARCHIVE_DIR}/$(basename "$IB_URL")"
 TEMP_PATHS=()
 cleanup() {
+	local rc=$?
 	local p
 	for p in "${TEMP_PATHS[@]}"; do
-		[ -e "$p" ] && rm -rf "$p"
+		if [ -e "$p" ]; then
+			rm -rf "$p" || true
+		fi
 	done
+	return "$rc"
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
 
 download_with_retry() {
 	local url="$1"
