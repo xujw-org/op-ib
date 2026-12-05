@@ -171,10 +171,11 @@ jobs:
         run: |
           if [ "$MATRIX_UPSTREAM" = "istoreos" ]; then
             ib_url="https://fw20.koolcenter.com/iStoreOS/ib/x86_64/istoreos-imagebuilder-x86-64.Linux-x86_64.tar.zst"
-            etag="$(curl -fsSI --connect-timeout 10 --max-time 20 "$ib_url" 2>/dev/null | awk '
+            headers="$(curl -fsSI --connect-timeout 10 --max-time 20 "$ib_url" 2>/dev/null || true)"
+            etag="$(awk '
               BEGIN { IGNORECASE = 1 }
               /^etag:/ { sub(/^[^:]+:[[:space:]]*/, ""); gsub(/[^A-Za-z0-9._-]/, ""); print; exit }
-            ' || true)"
+            ' <<< "$headers")"
             [ -n "$etag" ] || etag="$(date -u +%Y%m%d)"
             key="ib-istoreos-x86-64-${etag}"
           else
@@ -256,7 +257,11 @@ jobs:
           img_assets=(release_assets/*.img.gz)
           all_assets=(release_assets/*.img.gz release_assets/*.img.gz.sha256)
           if [ "${#img_assets[@]}" -eq 0 ]; then
-            echo "::error::No firmware artifacts were produced (build result: ${BUILD_RESULT})." >&2
+            if [ "$BUILD_RESULT" != "success" ]; then
+              echo "No firmware artifacts were produced (build result: ${BUILD_RESULT}); skipping publish."
+              exit 0
+            fi
+            echo "::error::Build succeeded but no firmware artifacts were found." >&2
             exit 1
           fi
 
@@ -281,8 +286,8 @@ jobs:
             esac
           done
           existing_assets="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' 2>/dev/null || true)"
-          if printf '%s\n' "$existing_assets" | grep -q 'combined-efi\.img\.gz$'; then has_x86=1; fi
-          if printf '%s\n' "$existing_assets" | grep -q 'sysupgrade\.img\.gz$'; then has_nanopi=1; fi
+          if grep -q 'combined-efi\.img\.gz$' <<< "$existing_assets"; then has_x86=1; fi
+          if grep -q 'sysupgrade\.img\.gz$' <<< "$existing_assets"; then has_nanopi=1; fi
 
           # shellcheck disable=SC2016
           {

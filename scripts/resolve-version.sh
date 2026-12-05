@@ -80,7 +80,7 @@ fi
 [ -n "$versions" ] || die "Unable to query upstream ${UPSTREAM} versions from ${BASE_URL} or ${GIT_URL}"
 
 candidates=""
-if printf '%s\n' "$versions" | grep -qxF -- "$REQ"; then
+if grep -qxF -- "$REQ" <<< "$versions"; then
 	candidates="$REQ"
 else
 	escaped_req="${REQ//./\\.}"

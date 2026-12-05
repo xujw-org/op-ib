@@ -520,15 +520,15 @@ remote_etag=""
 
 if [ "$UPSTREAM" = "istoreos" ]; then
 	headers="$(curl -fsSI --connect-timeout 10 --max-time 20 "$IB_URL" 2>/dev/null || true)"
-	remote_etag="$(printf '%s\n' "$headers" | awk '
+	remote_etag="$(awk '
 		BEGIN { IGNORECASE = 1 }
 		/^etag:/ { sub(/^[^:]+:[[:space:]]*/, ""); gsub(/[\r"]/, ""); print; exit }
-	')"
+	' <<< "$headers")"
 	if [ -z "$remote_etag" ]; then
-		remote_etag="$(printf '%s\n' "$headers" | awk '
+		remote_etag="$(awk '
 			BEGIN { IGNORECASE = 1 }
 			/^last-modified:/ { sub(/^[^:]+:[[:space:]]*/, ""); gsub(/\r/, ""); print; exit }
-		')"
+		' <<< "$headers")"
 	fi
 	if [ -n "$remote_etag" ] && [ -f "${IB_DIR}/.etag" ]; then
 		local_etag="$(cat "${IB_DIR}/.etag" 2>/dev/null || true)"
@@ -547,9 +547,9 @@ else
 	sums_url="${UPSTREAM_URL}/releases/${VERSION}/targets/${TARGET}/${SUBTARGET}/sha256sums"
 	sums_body="$(curl -fsSL --connect-timeout 10 --max-time 30 --retry 3 "$sums_url" 2>/dev/null || true)"
 	[ -n "$sums_body" ] || die "Failed to fetch ImageBuilder sha256sums: ${sums_url}"
-	expected_ib_sha256="$(printf '%s\n' "$sums_body" | awk -v fname="$(basename "$IB_URL")" '
+	expected_ib_sha256="$(awk -v fname="$(basename "$IB_URL")" '
 		$2 == fname || $2 == "*" fname { print $1; exit }
-	')"
+	' <<< "$sums_body")"
 	[[ "$expected_ib_sha256" =~ ^[0-9a-fA-F]{64}$ ]] || die "ImageBuilder entry missing from sha256sums for $(basename "$IB_URL")"
 fi
 
@@ -595,10 +595,11 @@ if [ ! -f "${IB_DIR}/.extracted" ]; then
 	fi
 fi
 
-# Enforce APK-only boundary (OpenWrt 25.x+)
-if ! grep -q '^CONFIG_USE_APK=y' "${IB_DIR}/.config" || [ ! -f "${IB_DIR}/repositories" ]; then
+# Enforce APK-only boundary (OpenWrt 25.x+; iStoreOS omits an empty repositories file until build time)
+if [ -f "${IB_DIR}/repositories.conf" ] || ! grep -q '^CONFIG_USE_APK=y' "${IB_DIR}/.config"; then
 	die "Unsupported non-APK ImageBuilder in ${IB_DIR}; op-ib requires OpenWrt 25.x+ (APK)"
 fi
+[ -f "${IB_DIR}/repositories" ] || : > "${IB_DIR}/repositories"
 
 # Restore pristine repositories & .config on every run for idempotency
 [ -f "${IB_DIR}/repositories.orig" ] || cp -f "${IB_DIR}/repositories" "${IB_DIR}/repositories.orig"
@@ -609,7 +610,7 @@ cp -f "${IB_DIR}/.config.orig" "${IB_DIR}/.config"
 mkdir -p "${IB_DIR}/keys"
 cp -f "$FEED_KEY_SRC" "${IB_DIR}/keys/custom-feed.rsa.pub"
 
-# Append OpenWrt userspace feeds on iStoreOS (omitting targets/.../packages.adb to prevent kmod clashes)
+# Append OpenWrt release feeds on iStoreOS (iStoreOS ships a reduced package set)
 if [ "$UPSTREAM" = "istoreos" ]; then
 	owrt_version="$(sed -nE 's/^VERSION_NUMBER:=.*,([0-9]+\.[0-9]+\.[0-9]+)\)$/\1/p' "${IB_DIR}/include/version.mk" | tail -n 1 || true)"
 	if [ -z "$owrt_version" ]; then
@@ -617,6 +618,8 @@ if [ "$UPSTREAM" = "istoreos" ]; then
 	fi
 	owrt_mirror="${OPENWRT_MIRROR:-https://downloads.openwrt.org}"
 	owrt_mirror="${owrt_mirror%/}"
+	target_feed="${owrt_mirror}/releases/${owrt_version}/targets/${TARGET}/${SUBTARGET}/packages/packages.adb"
+	grep -qxF "$target_feed" "${IB_DIR}/repositories" || printf '%s\n' "$target_feed" >> "${IB_DIR}/repositories"
 	for feed in base luci packages routing telephony; do
 		feed_entry="${owrt_mirror}/releases/${owrt_version}/packages/${ARCH}/${feed}/packages.adb"
 		grep -qxF "$feed_entry" "${IB_DIR}/repositories" || printf '%s\n' "$feed_entry" >> "${IB_DIR}/repositories"
@@ -840,7 +843,7 @@ while IFS= read -r img; do
 	SAVED_ROWS+=("| \`${out_name}\` | ${img_size} | \`${img_sha}\` |")
 	log "Saved: ${out_name} (${img_size}, sha256=${img_sha:0:12}...)"
 	saved_count=$((saved_count + 1))
-done < <(find "$PROFILE_BIN_DIR" -maxdepth 2 -type f -name "$MATCH_PATTERN" | sort)
+done < <(find "$PROFILE_BIN_DIR" -maxdepth 4 -type f -name "$MATCH_PATTERN" | sort)
 
 [ "$saved_count" -gt 0 ] || die "No firmware image matched '${MATCH_PATTERN}' in ${PROFILE_BIN_DIR}"
 
