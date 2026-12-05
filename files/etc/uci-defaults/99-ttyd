@@ -1,12 +1,38 @@
 #!/bin/sh
-# Run ttyd on the LAN with a passwordless root shell.
+# Run ttyd on the LAN requiring system login authentication and Origin checks.
+
 [ -f /etc/config/ttyd ] || exit 0
-uci -q set ttyd.@ttyd[0].interface='@lan' || exit 0
-uci -q set ttyd.@ttyd[0].port='7681' || exit 0
-uci -q set ttyd.@ttyd[0].command='/bin/sh -l' || exit 0
-uci -q commit ttyd || exit 0
-if [ -x /etc/init.d/ttyd ]; then
-    /etc/init.d/ttyd enable
-    /etc/init.d/ttyd restart
+[ -n "$(uci -q get 'ttyd.@ttyd[0]')" ] || exit 0
+
+if [ "$(uci -q get 'system.opib_state.ttyd_inited')" = '1' ]; then
+	exit 0
 fi
+
+for k in /etc/dropbear/dropbear_*_host_key; do
+	if [ -f "$k" ]; then
+		if [ -f /etc/config/system ]; then
+			uci -q set 'system.opib_state=opib'
+			uci -q set 'system.opib_state.ttyd_inited=1'
+			uci -q commit system
+		fi
+		exit 0
+	fi
+done
+
+uci -q set 'ttyd.@ttyd[0].interface=@lan' || exit 0
+uci -q set 'ttyd.@ttyd[0].port=7681' || exit 0
+uci -q set 'ttyd.@ttyd[0].command=/bin/login' || exit 0
+uci -q set 'ttyd.@ttyd[0].check_origin=1' || exit 0
+uci -q commit ttyd || exit 0
+
+if [ -x /etc/init.d/ttyd ]; then
+	/etc/init.d/ttyd enable
+fi
+
+if [ -f /etc/config/system ]; then
+	uci -q set 'system.opib_state=opib'
+	uci -q set 'system.opib_state.ttyd_inited=1'
+	uci -q commit system || true
+fi
+
 exit 0

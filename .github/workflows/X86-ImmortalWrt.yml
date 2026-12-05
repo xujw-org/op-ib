@@ -11,8 +11,16 @@ on:
         type: string
         default: "latest"
 
+permissions:
+  contents: write
+
+concurrency:
+  group: caller-x86-immortalwrt-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build:
+    if: github.event_name != 'schedule' || github.repository_owner == 'xujw-org'
     uses: ./.github/workflows/OpenWrt-Matrix.yml
     with:
       targets: "X86"

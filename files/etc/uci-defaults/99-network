@@ -9,6 +9,21 @@
 
 [ -f /etc/config/network ] || exit 0
 
+if [ "$(uci -q get 'system.opib_state.network_inited')" = '1' ]; then
+    exit 0
+fi
+
+for k in /etc/dropbear/dropbear_*_host_key; do
+    if [ -f "$k" ]; then
+        if [ -f /etc/config/system ]; then
+            uci -q set 'system.opib_state=opib'
+            uci -q set 'system.opib_state.network_inited=1'
+            uci -q commit system
+        fi
+        exit 0
+    fi
+done
+
 network_has_device() {
     uci -q show network | grep -q "^network\.[^.]*\.name='$1'$"
 }
@@ -39,7 +54,9 @@ if [ -z "$lan_dev" ] || { [ "$lan_dev" = 'br-lan' ] && ! network_has_device 'br-
     [ -n "$ports" ] || exit 0
 
     [ -n "$(uci -q get network.lan)" ] || uci -q set network.lan='interface'
-    if [ "$(echo "$ports" | wc -w)" -eq 1 ]; then
+    # shellcheck disable=SC2086
+    set -- $ports
+    if [ "$#" -eq 1 ]; then
         uci -q set network.lan.device="$ports"
     else
         network_has_device 'br-lan' || {
@@ -71,6 +88,12 @@ uci -q set dhcp.lan.leasetime='12h'
 
 uci -q commit network || exit 0
 uci -q commit dhcp || exit 0
+
+if [ -f /etc/config/system ]; then
+    uci -q set 'system.opib_state=opib'
+    uci -q set 'system.opib_state.network_inited=1'
+    uci -q commit system || true
+fi
 
 logger -t op-ib-network "lan=10.1.1.2/24 device=$(uci -q get network.lan.device)" 2>/dev/null
 exit 0

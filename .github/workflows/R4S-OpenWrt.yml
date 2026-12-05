@@ -11,6 +11,13 @@ on:
         type: string
         default: "latest"
 
+permissions:
+  contents: write
+
+concurrency:
+  group: caller-r4s-openwrt-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build:
     uses: ./.github/workflows/OpenWrt-Matrix.yml

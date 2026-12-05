@@ -4,15 +4,13 @@
 
 本仓库独立维护，构建、发布与配置均不跟随上游仓库；上游项目仅作为 ImageBuilder 来源与参考，并在下方鸣谢。
 
-> 请勿用于商业用途。
-
 ## 特性
 
 - **三上游**：OpenWrt、ImmortalWrt、iStoreOS 均可构建 x86-64 固件；NanoPi 系列使用 OpenWrt
 - **默认配置**：管理地址 `10.1.1.2/24`，强制 `proto=static`；上游未生成 LAN 或只给了 DHCP 时首次开机自动补全网桥与静态地址，主机名使用各上游默认
-- **ttyd 网页终端**：`http://10.1.1.2:7681`，免登录直接进入 root shell（仅建议在可信 LAN 使用）
+- **ttyd 网页终端**：`http://10.1.1.2:7681`，默认需系统账号密码登录并启用 Origin 校验
 - **现代 LuCI**：纯 JS 界面、Vantage 主题，首次开机初始化中文环境、国内 NTP 与镜像源
-- **插件**：HomeProxy、Nikki、DAE Universe（Honk / dae，eBPF 透明代理）、FlowCone（eBPF FullCone NAT）、WireGuard、ZeroTier、SQM（CAKE / FQ_Codel）、NATMap-T、Bandix、AP-Modem、ARP 绑定、AirConnect、DDNS、UPnP、3cat、microsocks（SOCKS5）、tinyproxy（HTTP/HTTPS，含 LuCI，均默认未启用）
+- **插件**：HomeProxy、Nikki、DAE Universe（Honk / dae，eBPF 透明代理）、FlowCone（eBPF FullCone NAT）、WireGuard、ZeroTier、SQM（CAKE / FQ_Codel）、NATMap-T、Bandix、AP-Modem、ARP 绑定、AirConnect、DDNS、UPnP、3cat、tinyproxy（HTTP/HTTPS，含 LuCI，默认未启用）
 - **底层优化**：BBR 拥塞控制；网卡上线时自动拉满 RX/TX Ring Buffer；zram-swap
 - **Full-Cone NAT**：FlowCone 提供 UDP Full-Cone；ImmortalWrt 额外启用 firewall4 fullcone（非 UDP/TCP），两者按协议分工
 - **固件格式**：仅产出 `img.gz`（sysupgrade / combined-efi）。ISO 为 live 模式、重启即丢失全部配置，不适合生产使用，已取消构建

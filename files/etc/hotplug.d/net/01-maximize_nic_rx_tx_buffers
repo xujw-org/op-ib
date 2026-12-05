@@ -13,8 +13,8 @@ NIC="$DEVICENAME"
 ETHTOOL_G=$(ethtool -g "$NIC" 2>/dev/null)
 [ -z "$ETHTOOL_G" ] && exit 0
 
-RX_MAX=$(echo "$ETHTOOL_G" | awk '/RX:/ {print $2; exit}')
-TX_MAX=$(echo "$ETHTOOL_G" | awk '/TX:/ {print $2; exit}')
+RX_MAX=$(printf '%s\n' "$ETHTOOL_G" | awk '/RX:/ {print $2; exit}')
+TX_MAX=$(printf '%s\n' "$ETHTOOL_G" | awk '/TX:/ {print $2; exit}')
 
 [ -n "$RX_MAX" ] && [ "$RX_MAX" != "0" ] && ethtool -G "$NIC" rx "$RX_MAX" 2>/dev/null
 [ -n "$TX_MAX" ] && [ "$TX_MAX" != "0" ] && ethtool -G "$NIC" tx "$TX_MAX" 2>/dev/null
@@ -24,3 +24,4 @@ if ethtool -c "$NIC" 2>/dev/null | grep -q "Adaptive RX:"; then
 fi
 
 logger -t net-buffer "Maximized ring buffers for $NIC"
+exit 0

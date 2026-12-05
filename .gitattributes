@@ -1,0 +1,14 @@
+# Enforce LF line endings so WSL/container local builds and firmware overlay
+# scripts/configs never inherit CRLF (\r) when checked out on Windows.
+* text=auto eol=lf
+
+*.sh text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+*.conf text eol=lf
+*.list text eol=lf
+scripts/** text eol=lf
+files/** text eol=lf
+profiles/** text eol=lf

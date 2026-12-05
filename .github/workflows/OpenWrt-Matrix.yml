@@ -41,10 +41,15 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: build-${{ inputs.upstream || 'openwrt' }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   setup:
     name: Setup Build Matrix
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     outputs:
       matrix: ${{ steps.set-matrix.outputs.matrix }}
       version: ${{ steps.resolve-ver.outputs.version }}
@@ -55,10 +60,24 @@ jobs:
       - name: Resolve Upstream Version
         id: resolve-ver
         shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_UPSTREAM: ${{ inputs.upstream }}
         run: |
-          req="${{ inputs.version }}"
-          upstream="${{ inputs.upstream }}"
+          req="${INPUT_VERSION:-}"
+          upstream="${INPUT_UPSTREAM:-openwrt}"
           [ -n "$upstream" ] || upstream="openwrt"
+          case "$upstream" in
+            openwrt|immortalwrt|istoreos) ;;
+            *)
+              echo "::error::Unsupported upstream: ${upstream}" >&2
+              exit 1
+              ;;
+          esac
+          if [ -n "$req" ] && ! [[ "$req" =~ ^[a-zA-Z0-9._-]+$ ]]; then
+            echo "::error::Invalid version format: ${req}" >&2
+            exit 1
+          fi
           if [ "$upstream" = "istoreos" ]; then
             echo "Resolved istoreos version: snapshot"
             echo "version=snapshot" >> "$GITHUB_OUTPUT"
@@ -86,13 +105,13 @@ jobs:
           fi
 
           resolved=""
-          if echo "$versions" | grep -qx "$req"; then
+          if printf '%s\n' "$versions" | grep -qxF -- "$req"; then
             resolved="$req"
           else
             escaped_req="${req//./\\.}"
-            resolved=$(echo "$versions" | grep -E "^${escaped_req}\.[0-9]+" | grep -v 'rc' | sort -V | tail -n 1 || true)
+            resolved=$(printf '%s\n' "$versions" | grep -E "^${escaped_req}\.[0-9]+" | grep -v 'rc' | sort -V | tail -n 1 || true)
             if [ -z "$resolved" ]; then
-              resolved=$(echo "$versions" | grep -E "^${escaped_req}" | grep -v 'rc' | sort -V | tail -n 1 || true)
+              resolved=$(printf '%s\n' "$versions" | grep -E "^${escaped_req}" | grep -v 'rc' | sort -V | tail -n 1 || true)
             fi
           fi
 
@@ -103,6 +122,9 @@ jobs:
       - name: Calculate Target Matrix
         id: set-matrix
         shell: bash
+        env:
+          INPUT_TARGETS: ${{ inputs.targets }}
+          INPUT_UPSTREAM: ${{ inputs.upstream }}
         run: |
           all_targets='[
             {"name": "X86", "target": "x86", "subtarget": "64", "profile": "generic", "packages_profile": "packages.x86_64", "upstream": "openwrt"},
@@ -112,22 +134,35 @@ jobs:
             {"name": "R4S", "target": "rockchip", "subtarget": "armv8", "profile": "friendlyarm_nanopi-r4s", "packages_profile": "packages.rockchip", "upstream": "openwrt"}
           ]'
 
-          inputs_targets="${{ inputs.targets }}"
-          inputs_targets=$(echo "$inputs_targets" | sed 's/，/,/g' | tr 'a-z' 'A-Z' | xargs)
+          inputs_targets="${INPUT_TARGETS:-}"
+          inputs_targets="${inputs_targets//，/,}"
+          inputs_targets="$(printf '%s' "$inputs_targets" | tr '[:lower:]' '[:upper:]' | tr -d '[:space:]')"
 
           # Empty input means X86 only; list names explicitly to build more.
           [ -n "$inputs_targets" ] || inputs_targets="X86"
 
-          inputs_upstream="${{ inputs.upstream }}"
+          inputs_upstream="${INPUT_UPSTREAM:-openwrt}"
           [ -n "$inputs_upstream" ] || inputs_upstream="openwrt"
+          case "$inputs_upstream" in
+            openwrt|immortalwrt|istoreos) ;;
+            *)
+              echo "::error::Unsupported upstream: ${inputs_upstream}" >&2
+              exit 1
+              ;;
+          esac
 
-          filtered=$(echo "$all_targets" | jq --arg targets "$inputs_targets" --arg upstream "$inputs_upstream" '[.[] | select(.name as $name | ($targets | split(",") | map(gsub(" "; "")) | index($name))) | .upstream = $upstream ]')
-          echo "matrix=$(echo "$filtered" | jq -c '{include: .}')" >> "$GITHUB_OUTPUT"
+          filtered=$(printf '%s\n' "$all_targets" | jq --arg targets "$inputs_targets" --arg upstream "$inputs_upstream" '[.[] | select(.name as $name | ($targets | split(",") | map(select(length > 0)) | index($name))) | .upstream = $upstream ]')
+          if [ "$(printf '%s\n' "$filtered" | jq 'length')" -eq 0 ]; then
+            echo "::error::No valid targets matched: ${inputs_targets}" >&2
+            exit 1
+          fi
+          echo "matrix=$(printf '%s\n' "$filtered" | jq -c '{include: .}')" >> "$GITHUB_OUTPUT"
 
   build:
     name: Build ${{ matrix.name }} (${{ matrix.upstream }} ${{ needs.setup.outputs.version }})
     needs: setup
     runs-on: ubuntu-24.04
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix: ${{ fromJson(needs.setup.outputs.matrix) }}
@@ -147,15 +182,26 @@ jobs:
 
       - name: Assemble Firmware via ImageBuilder
         shell: bash
+        env:
+          MATRIX_TARGET: ${{ matrix.target }}
+          MATRIX_SUBTARGET: ${{ matrix.subtarget }}
+          MATRIX_PROFILE: ${{ matrix.profile }}
+          MATRIX_PACKAGES_PROFILE: ${{ matrix.packages_profile }}
+          BUILD_VERSION: ${{ needs.setup.outputs.version }}
+          MATRIX_UPSTREAM: ${{ matrix.upstream }}
         run: |
-          chmod +x ./scripts/build.sh
           ./scripts/build.sh \
-            "${{ matrix.target }}" \
-            "${{ matrix.subtarget }}" \
-            "${{ matrix.profile }}" \
-            "${{ matrix.packages_profile }}" \
-            "${{ needs.setup.outputs.version }}" \
-            "${{ matrix.upstream }}"
+            "$MATRIX_TARGET" \
+            "$MATRIX_SUBTARGET" \
+            "$MATRIX_PROFILE" \
+            "$MATRIX_PACKAGES_PROFILE" \
+            "$BUILD_VERSION" \
+            "$MATRIX_UPSTREAM"
+
+      - name: Print Disk Usage on Failure
+        if: failure()
+        shell: bash
+        run: df -h
 
       - name: Upload Artifacts to Job
         uses: actions/upload-artifact@v6
@@ -184,13 +230,14 @@ jobs:
             ### 默认配置
             - 管理地址：http://10.1.1.2
             - 主机名：使用上游默认
-            - ttyd：http://10.1.1.2:7681（免登录）
+            - ttyd：http://10.1.1.2:7681（需系统登录认证）
 
             ### 说明
-            - 资产文件名包含构建日期；同一 tag 仅保留最近 3 次构建。
+            - 资产文件名包含构建日期；同一 tag 下每个硬件平台独立保留最近 3 次构建。
             - FlowCone 提供 UDP Full-Cone NAT。
             - ImmortalWrt 额外启用 firewall4 fullcone（TCP/非 UDP）。
-            - 问题反馈：https://github.com/xujw-org/op-ib/issues
+            - 源码合规：本固件基于对应上游开源项目与 https://github.com/QiuSimons/OpenWrt-Add 组装，遵循 GPLv2 / GPLv3 / AGPLv3 协议。
+            - 问题反馈：https://github.com/${{ github.repository }}/issues
           tag: ${{ matrix.upstream }}-${{ needs.setup.outputs.version }}
           commit: ${{ github.sha }}
           allowUpdates: true

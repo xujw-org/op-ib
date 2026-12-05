@@ -1,6 +1,7 @@
 # Build outputs & artifacts
 /build_*/
 /artifact/
+*.img
 *.img.gz
 *.sha256
 *.sha256sum
@@ -8,9 +9,8 @@
 *.tar.gz
 *.zip
 
-# Local worktrees & scratch dirs
-/flowcone/
-/startup-backup-*/
+# Local scratch & debug dirs
+/.dbg/
 
 # OS & Editor temp files
 .DS_Store

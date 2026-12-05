@@ -15,10 +15,16 @@ permissions:
   actions: write
   contents: write
 
+concurrency:
+  group: maintenance-keepalive-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   keepalive:
     name: Keep scheduled workflows alive
+    if: github.event_name != 'schedule' || github.repository_owner == 'xujw-org'
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - name: Re-enable scheduled workflows
         shell: bash

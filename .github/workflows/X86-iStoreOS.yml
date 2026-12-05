@@ -5,8 +5,16 @@ on:
     - cron: '0 10 */3 * *'
   workflow_dispatch:
 
+permissions:
+  contents: write
+
+concurrency:
+  group: caller-x86-istoreos-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build:
+    if: github.event_name != 'schedule' || github.repository_owner == 'xujw-org'
     uses: ./.github/workflows/OpenWrt-Matrix.yml
     with:
       targets: "X86"

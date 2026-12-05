@@ -2,21 +2,44 @@
 # Put your custom commands here that should be executed once
 # the system init finished. By default this file does nothing.
 
-if [ ! -s /tmp/sysinfo/model ] || grep -qiE "Default string|To be filled|System manufacturer|Type2" /tmp/sysinfo/model 2>/dev/null; then
-    echo "Standard PC" > /tmp/sysinfo/model
+if [ ! -s /tmp/sysinfo/model ] || grep -qiE "Default string|To be filled|System manufacturer|System Product Name|Not Specified|OEM|Type2" /tmp/sysinfo/model 2>/dev/null; then
+	mkdir -p /tmp/sysinfo
+	printf '%s\n' "Standard PC" > /tmp/sysinfo/model
 fi
 
 PSTATE_STATUS_FILE="/sys/devices/system/cpu/intel_pstate/status"
+USE_EPP_POWERSAVE=0
+
 if [ -f "$PSTATE_STATUS_FILE" ]; then
-    if [ "$(cat "$PSTATE_STATUS_FILE")" = "passive" ]; then
-        echo "active" > "$PSTATE_STATUS_FILE"
-    fi
-    for cpu_gov in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
-        [ -f "$cpu_gov" ] && echo "powersave" > "$cpu_gov"
-    done
-    for cpu_epp in /sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference; do
-        [ -f "$cpu_epp" ] && echo "balance_performance" > "$cpu_epp"
-    done
+	if [ "$(cat "$PSTATE_STATUS_FILE" 2>/dev/null)" = "passive" ]; then
+		printf '%s\n' "active" > "$PSTATE_STATUS_FILE" 2>/dev/null || true
+	fi
+	if [ "$(cat "$PSTATE_STATUS_FILE" 2>/dev/null)" = "active" ]; then
+		USE_EPP_POWERSAVE=1
+	fi
+elif [ "$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_driver 2>/dev/null)" = "amd-pstate-epp" ]; then
+	USE_EPP_POWERSAVE=1
+fi
+
+if [ "$USE_EPP_POWERSAVE" -eq 1 ]; then
+	for cpu_gov in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
+		[ -f "$cpu_gov" ] && { printf '%s\n' "powersave" > "$cpu_gov" 2>/dev/null || true; }
+	done
+	for cpu_epp in /sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference; do
+		[ -f "$cpu_epp" ] || continue
+		avail_epp="${cpu_epp%/*}/energy_performance_available_preferences"
+		if [ ! -f "$avail_epp" ] || grep -qw "balance_performance" "$avail_epp" 2>/dev/null; then
+			printf '%s\n' "balance_performance" > "$cpu_epp" 2>/dev/null || true
+		fi
+	done
+else
+	for cpu_avail in /sys/devices/system/cpu/cpu*/cpufreq/scaling_available_governors; do
+		[ -f "$cpu_avail" ] || continue
+		if grep -qw "schedutil" "$cpu_avail" 2>/dev/null; then
+			cpu_gov="${cpu_avail%/*}/scaling_governor"
+			[ -f "$cpu_gov" ] && { printf '%s\n' "schedutil" > "$cpu_gov" 2>/dev/null || true; }
+		fi
+	done
 fi
 
 exit 0
