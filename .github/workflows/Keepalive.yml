@@ -40,7 +40,7 @@ jobs:
           done
 
       - name: Checkout Source
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Create a keepalive commit after 45 idle days
         shell: bash
