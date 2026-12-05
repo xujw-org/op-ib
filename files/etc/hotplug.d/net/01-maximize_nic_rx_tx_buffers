@@ -1,27 +1,112 @@
 #!/bin/sh
+# Tune physical Ethernet RX/TX ring buffers and adaptive interrupt coalescing
+# safely without TX bufferbloat or double link resets.
 
-[ "$ACTION" = "add" ] || exit 0
-[ -z "$DEVICENAME" ] && exit 0
-
+[ "${ACTION:-}" = "add" ] || exit 0
+[ -n "${DEVICENAME:-}" ] || exit 0
 command -v ethtool >/dev/null 2>&1 || exit 0
 
 NIC="$DEVICENAME"
+NET_SYS="/sys/class/net/${NIC}"
 
-[ ! -d "/sys/class/net/$NIC/device" ] && exit 0
-[ "$(cat "/sys/class/net/$NIC/type" 2>/dev/null)" != "1" ] && exit 0
+[ -d "${NET_SYS}/device" ] || exit 0
+[ ! -d "${NET_SYS}/wireless" ] || exit 0
+[ ! -d "${NET_SYS}/phy80211" ] || exit 0
+[ "$(cat "${NET_SYS}/type" 2>/dev/null)" = "1" ] || exit 0
 
-ETHTOOL_G=$(ethtool -g "$NIC" 2>/dev/null)
-[ -z "$ETHTOOL_G" ] && exit 0
+ETHTOOL_G="$(ethtool -g "$NIC" 2>/dev/null)" || exit 0
+[ -n "$ETHTOOL_G" ] || exit 0
 
-RX_MAX=$(printf '%s\n' "$ETHTOOL_G" | awk '/RX:/ {print $2; exit}')
-TX_MAX=$(printf '%s\n' "$ETHTOOL_G" | awk '/TX:/ {print $2; exit}')
+# Single awk pass over "Pre-set maximums:" and "Current hardware settings:"
+PARSED="$(printf '%s\n' "$ETHTOOL_G" | awk '
+	/^Pre-set maximums:/ { sec = "max"; next }
+	/^Current hardware settings:/ { sec = "cur"; next }
+	sec == "max" && $1 == "RX:" && $2 ~ /^[0-9]+$/ { rx_max = $2 + 0 }
+	sec == "max" && $1 == "TX:" && $2 ~ /^[0-9]+$/ { tx_max = $2 + 0 }
+	sec == "cur" && $1 == "RX:" && $2 ~ /^[0-9]+$/ { rx_cur = $2 + 0 }
+	sec == "cur" && $1 == "TX:" && $2 ~ /^[0-9]+$/ { tx_cur = $2 + 0 }
+	END { printf "%d %d %d %d\n", rx_max + 0, tx_max + 0, rx_cur + 0, tx_cur + 0 }
+')"
 
-[ -n "$RX_MAX" ] && [ "$RX_MAX" != "0" ] && ethtool -G "$NIC" rx "$RX_MAX" 2>/dev/null
-[ -n "$TX_MAX" ] && [ "$TX_MAX" != "0" ] && ethtool -G "$NIC" tx "$TX_MAX" 2>/dev/null
+# shellcheck disable=SC2086
+set -- $PARSED
+RX_MAX="${1:-0}"
+TX_MAX="${2:-0}"
+RX_CUR="${3:-0}"
+TX_CUR="${4:-0}"
 
-if ethtool -c "$NIC" 2>/dev/null | grep -q "Adaptive RX:"; then
-    ethtool -C "$NIC" adaptive-rx on adaptive-tx on >/dev/null 2>&1
+# Cap ring buffers by total system RAM to prevent DMA OOM and TX bufferbloat
+MEM_KB="$(awk '/^MemTotal:/ { print $2; exit }' /proc/meminfo 2>/dev/null || echo 0)"
+if [ "${MEM_KB:-0}" -gt 0 ] && [ "$MEM_KB" -lt 1572864 ]; then
+	RX_CAP=1024
+	TX_CAP=512
+else
+	RX_CAP=2048
+	TX_CAP=1024
 fi
 
-logger -t net-buffer "Maximized ring buffers for $NIC"
+RX_TARGET=0
+if [ "$RX_MAX" -gt 0 ]; then
+	rx_want="$RX_MAX"
+	[ "$rx_want" -gt "$RX_CAP" ] && rx_want="$RX_CAP"
+	if [ "$RX_CUR" -gt 0 ] && [ "$rx_want" -gt "$RX_CUR" ]; then
+		RX_TARGET="$rx_want"
+	fi
+fi
+
+# Keep TX ring modest to avoid hardware queue bufferbloat fighting SQM/BBR:
+# only raise very small defaults (< 512) up to min(TX_MAX, TX_CAP).
+TX_TARGET=0
+if [ "$TX_MAX" -gt 0 ] && [ "$TX_CUR" -gt 0 ] && [ "$TX_CUR" -lt 512 ]; then
+	tx_want="$TX_MAX"
+	[ "$tx_want" -gt "$TX_CAP" ] && tx_want="$TX_CAP"
+	[ "$tx_want" -gt 512 ] && tx_want=512
+	if [ "$tx_want" -gt "$TX_CUR" ]; then
+		TX_TARGET="$tx_want"
+	fi
+fi
+
+CHANGES=""
+
+if [ "$RX_TARGET" -gt 0 ] && [ "$TX_TARGET" -gt 0 ]; then
+	if ethtool -G "$NIC" rx "$RX_TARGET" tx "$TX_TARGET" >/dev/null 2>&1; then
+		CHANGES="rx:${RX_CUR}->${RX_TARGET} tx:${TX_CUR}->${TX_TARGET}"
+	else
+		if ethtool -G "$NIC" rx "$RX_TARGET" >/dev/null 2>&1; then
+			CHANGES="rx:${RX_CUR}->${RX_TARGET}"
+		fi
+		if ethtool -G "$NIC" tx "$TX_TARGET" >/dev/null 2>&1; then
+			CHANGES="${CHANGES}${CHANGES:+ }tx:${TX_CUR}->${TX_TARGET}"
+		fi
+	fi
+elif [ "$RX_TARGET" -gt 0 ]; then
+	if ethtool -G "$NIC" rx "$RX_TARGET" >/dev/null 2>&1; then
+		CHANGES="rx:${RX_CUR}->${RX_TARGET}"
+	fi
+elif [ "$TX_TARGET" -gt 0 ]; then
+	if ethtool -G "$NIC" tx "$TX_TARGET" >/dev/null 2>&1; then
+		CHANGES="tx:${TX_CUR}->${TX_TARGET}"
+	fi
+fi
+
+# Apply adaptive-rx and adaptive-tx independently so drivers lacking adaptive-tx
+# (such as Intel igb/igc/ixgbe) do not reject adaptive-rx atomically.
+ETHTOOL_C="$(ethtool -c "$NIC" 2>/dev/null || true)"
+if [ -n "$ETHTOOL_C" ]; then
+	if printf '%s\n' "$ETHTOOL_C" | grep -q 'Adaptive RX: off'; then
+		if ethtool -C "$NIC" adaptive-rx on >/dev/null 2>&1; then
+			CHANGES="${CHANGES}${CHANGES:+ }adaptive-rx:on"
+		fi
+	fi
+	if printf '%s\n' "$ETHTOOL_C" | grep -q 'Adaptive TX: off'; then
+		if ethtool -C "$NIC" adaptive-tx on >/dev/null 2>&1; then
+			CHANGES="${CHANGES}${CHANGES:+ }adaptive-tx:on"
+		fi
+	fi
+fi
+
+if [ -n "$CHANGES" ]; then
+	logger -t net-buffer "Tuned ${NIC}: ${CHANGES}"
+fi
+
 exit 0

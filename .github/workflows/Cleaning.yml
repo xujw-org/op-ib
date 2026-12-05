@@ -4,47 +4,150 @@ on:
   schedule:
     - cron: 1 1 * * 1
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Preview deletions without modifying Releases, tags, or workflow runs"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  actions: write
+  contents: write
 
 concurrency:
   group: maintenance-cleaning-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  Cleanup-Old-Releases:
+  cleanup:
+    name: Prune old releases and workflow runs
     if: github.event_name != 'schedule' || github.repository_owner == 'xujw-org'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - name: Delete Older Releases
-        uses: dev-drprasad/delete-older-releases@master
-        with:
-          keep_latest: 20
-          delete_tags: true
+      - name: Prune old releases (grouped by upstream) and old workflow runs
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        continue-on-error: true
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
+        run: |
+          python3 - <<'PY'
+          import datetime
+          import json
+          import os
+          import re
+          import time
+          import urllib.error
+          import urllib.parse
+          import urllib.request
 
-  Cleanup-Old-Artifacts:
-    if: github.event_name != 'schedule' || github.repository_owner == 'xujw-org'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - name: Cleanup Old Action Artifacts
-        uses: c-hive/gha-remove-artifacts@main
-        with:
-          age: '3 days'
-          skip-recent: 3
-        continue-on-error: true
+          token = os.environ["GITHUB_TOKEN"]
+          repo = os.environ["GITHUB_REPOSITORY"]
+          dry_run = os.environ.get("DRY_RUN", "false").lower() == "true"
+          api = f"https://api.github.com/repos/{repo}"
+          headers = {
+              "Authorization": f"Bearer {token}",
+              "Accept": "application/vnd.github+json",
+              "X-GitHub-Api-Version": "2022-11-28",
+          }
 
-  Cleanup-Workflow-Logs:
-    if: github.event_name != 'schedule' || github.repository_owner == 'xujw-org'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - name: Cleanup Workflow Logs
-        uses: Mattraks/delete-workflow-runs@main
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          repository: ${{ github.repository }}
-          retain_days: 3
-        continue-on-error: true
+          EXEMPT_TAGS = {"istoreos-snapshot"}
+          UPSTREAM_PREFIXES = ("openwrt-", "immortalwrt-")
+          KEEP_PER_UPSTREAM = 10
+          RETAIN_RUN_DAYS = 14
+          RETRY_STATUSES = {429, 500, 502, 503, 504}
+
+          def request_with_retry(url, method="GET", retries=3, timeout=30):
+              last_err = None
+              for attempt in range(1, retries + 1):
+                  req = urllib.request.Request(url, headers=headers, method=method)
+                  try:
+                      with urllib.request.urlopen(req, timeout=timeout) as resp:
+                          body = resp.read()
+                          next_link = resp.headers.get("Link", "")
+                          return (json.loads(body) if body else None), next_link
+                  except urllib.error.HTTPError as err:
+                      last_err = err
+                      if method == "DELETE" and err.code == 404:
+                          return None, ""
+                      if err.code not in RETRY_STATUSES or attempt == retries:
+                          raise
+                  except urllib.error.URLError as err:
+                      last_err = err
+                      if attempt == retries:
+                          raise
+                  time.sleep(2 ** attempt)
+              raise last_err
+
+          def call(url, method="GET"):
+              data, _ = request_with_retry(url, method=method)
+              return data
+
+          def pages(url, list_key=None):
+              out = []
+              while url:
+                  data, link = request_with_retry(url)
+                  if data:
+                      out.extend(data.get(list_key, []) if list_key else data)
+                  match = re.search(r'<([^>]+)>; rel="next"', link)
+                  url = match.group(1) if match else None
+              return out
+
+          def select_releases_to_delete(releases, keep_per_upstream=KEEP_PER_UPSTREAM):
+              grouped = {}
+              for rel in releases:
+                  tag = rel.get("tag_name") or ""
+                  if rel.get("draft") or tag in EXEMPT_TAGS:
+                      continue
+                  for prefix in UPSTREAM_PREFIXES:
+                      if tag.startswith(prefix):
+                          grouped.setdefault(prefix, []).append(rel)
+                          break
+              to_delete = []
+              kept_summary = {}
+              for prefix, items in sorted(grouped.items()):
+                  ordered = sorted(
+                      items,
+                      key=lambda r: (r.get("published_at") or r.get("created_at") or "", r.get("id", 0)),
+                      reverse=True,
+                  )
+                  kept_summary[prefix] = [r["tag_name"] for r in ordered[:keep_per_upstream]]
+                  to_delete.extend(ordered[keep_per_upstream:])
+              return to_delete, kept_summary
+
+          # 1. Prune excess point-version Releases per upstream (exempting rolling tags)
+          releases = pages(f"{api}/releases?per_page=100")
+          stale_releases, kept_summary = select_releases_to_delete(releases)
+          for prefix, tags in kept_summary.items():
+              print(f"keeping {len(tags)} release(s) for {prefix}*: {', '.join(tags)}")
+          for rel in stale_releases:
+              tag = rel["tag_name"]
+              if dry_run:
+                  print(f"[DRY-RUN] would delete release & tag: {tag} (id={rel['id']})")
+              else:
+                  call(f"{api}/releases/{rel['id']}", method="DELETE")
+                  encoded_tag = urllib.parse.quote(tag, safe="")
+                  call(f"{api}/git/refs/tags/{encoded_tag}", method="DELETE")
+                  print(f"deleted release & tag: {tag}")
+
+          # 2. Prune completed workflow runs older than RETAIN_RUN_DAYS
+          # (Artifacts are automatically expired by upload-artifact retention-days.)
+          cutoff = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=RETAIN_RUN_DAYS)
+          runs = pages(f"{api}/actions/runs?per_page=100&status=completed", list_key="workflow_runs")
+          deleted_runs = 0
+          for run in runs:
+              created = run.get("created_at")
+              if not created:
+                  continue
+              ts = datetime.datetime.fromisoformat(created.replace("Z", "+00:00"))
+              if ts >= cutoff:
+                  continue
+              if dry_run:
+                  print(f"[DRY-RUN] would delete workflow run {run['id']} ({run.get('name')} @ {created})")
+              else:
+                  call(f"{api}/actions/runs/{run['id']}", method="DELETE")
+              deleted_runs += 1
+          action_word = "would delete" if dry_run else "deleted"
+          print(f"{action_word} {deleted_runs} completed workflow run(s) older than {RETAIN_RUN_DAYS} days")
+          PY

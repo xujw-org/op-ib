@@ -61,8 +61,10 @@ luci-app-airconnect
 # System & Filesystem
 ethtool
 kmod-fs-f2fs
+f2fsck
 kmod-tcp-bbr
 zram-swap
+irqbalance
 luci-app-filemanager
 luci-app-partexp
 

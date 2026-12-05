@@ -2,7 +2,7 @@ name: X86-ImmortalWrt
 
 on:
   schedule:
-    - cron: '0 6 */3 * *'
+    - cron: '0 6 1-28/3 * *'
   workflow_dispatch:
     inputs:
       version:

@@ -1,0 +1,52 @@
+#!/bin/sh
+# Bind tinyproxy to the router's LAN IP and allow the LAN /24 subnet by default
+# while keeping the service disabled until the user enables it in LuCI.
+
+[ -f /etc/config/tinyproxy ] || exit 0
+[ -n "$(uci -q get 'tinyproxy.@tinyproxy[0]')" ] || exit 0
+
+if [ "$(uci -q get 'system.opib_state.tinyproxy_inited')" = '1' ]; then
+	exit 0
+fi
+
+for k in /etc/dropbear/dropbear_*_host_key; do
+	if [ -f "$k" ]; then
+		if [ -f /etc/config/system ]; then
+			uci -q set 'system.opib_state=opib'
+			uci -q set 'system.opib_state.tinyproxy_inited=1'
+			uci -q commit system
+		fi
+		exit 0
+	fi
+done
+
+lan_ip="$(uci -q get 'network.lan.ipaddr')"
+lan_ip="${lan_ip%%/*}"
+case "$lan_ip" in
+	*.*.*.*) ;;
+	*) lan_ip="10.1.1.2" ;;
+esac
+lan_subnet="${lan_ip%.*}.0/24"
+
+if ! uci -q set "tinyproxy.@tinyproxy[0].Listen=${lan_ip}"; then
+	logger -p daemon.err -t opib-tinyproxy "Failed to set tinyproxy Listen address"
+	exit 1
+fi
+
+case " $(uci -q get 'tinyproxy.@tinyproxy[0].Allow') " in
+	*" ${lan_subnet} "*) ;;
+	*) uci -q add_list "tinyproxy.@tinyproxy[0].Allow=${lan_subnet}" ;;
+esac
+
+if ! uci -q commit tinyproxy; then
+	logger -p daemon.err -t opib-tinyproxy "Failed to commit tinyproxy UCI configuration"
+	exit 1
+fi
+
+if [ -f /etc/config/system ]; then
+	uci -q set 'system.opib_state=opib'
+	uci -q set 'system.opib_state.tinyproxy_inited=1'
+	uci -q commit system || true
+fi
+
+exit 0

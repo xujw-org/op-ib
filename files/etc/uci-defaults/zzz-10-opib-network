@@ -1,0 +1,159 @@
+#!/bin/sh
+# Force the factory LAN to a static 10.1.1.2 / 255.255.255.0 on first boot and
+# keep it reachable across OpenWrt, ImmortalWrt, and iStoreOS.
+
+[ -f /etc/config/network ] || exit 0
+
+if [ "$(uci -q get 'system.opib_state.network_inited')" = '1' ]; then
+	exit 0
+fi
+
+for k in /etc/dropbear/dropbear_*_host_key; do
+	if [ -f "$k" ]; then
+		if [ -f /etc/config/system ]; then
+			uci -q set 'system.opib_state=opib'
+			uci -q set 'system.opib_state.network_inited=1'
+			uci -q commit system
+		fi
+		exit 0
+	fi
+done
+
+find_device_section() {
+	target_name="$1"
+	uci -q show network | awk -F'[.=]' -v target="'${target_name}'" '
+		$3 == "name" && $4 == target { print $2; exit }
+	'
+}
+
+bridge_has_ports() {
+	sec="$(find_device_section "$1")"
+	[ -n "$sec" ] || return 1
+	[ -n "$(uci -q get "network.${sec}.ports")" ]
+}
+
+lan_eths() {
+	for dev in /sys/class/net/*; do
+		[ -e "$dev" ] || continue
+		name="${dev##*/}"
+		[ "$name" = "lo" ] && continue
+		[ -d "$dev/device" ] || continue
+		[ -d "$dev/wireless" ] && continue
+		[ -d "$dev/phy80211" ] && continue
+		[ "$(cat "$dev/type" 2>/dev/null)" = "1" ] || continue
+		case "$name" in
+			eth*|en*|lan*) printf '%s\n' "$name" ;;
+		esac
+	done | sort -V 2>/dev/null | tr '\n' ' ' | sed 's/[[:space:]]*$//'
+}
+
+wan_physical_ports() {
+	wan_dev="$(uci -q get 'network.wan.device')"
+	[ -n "$wan_dev" ] || return 0
+	wan_sec="$(find_device_section "$wan_dev")"
+	if [ -n "$wan_sec" ]; then
+		for p in $(uci -q get "network.${wan_sec}.ports"); do
+			printf '%s ' "${p%%.*}"
+		done
+	else
+		printf '%s ' "${wan_dev%%.*}"
+	fi
+}
+
+eths="$(lan_eths)"
+lan_dev="$(uci -q get 'network.lan.device')"
+
+# Rebuild LAN device when upstream left it missing or backed by an empty/missing br-lan.
+if [ -z "$lan_dev" ] || { [ "$lan_dev" = 'br-lan' ] && ! bridge_has_ports 'br-lan'; }; then
+	if [ -z "$eths" ]; then
+		logger -p daemon.warn -t opib-network "No physical Ethernet interface ready; deferring LAN init"
+		exit 1
+	fi
+
+	wan_ports=" $(wan_physical_ports) "
+	ports=""
+	for port in $eths; do
+		case "$wan_ports" in
+			*" ${port} "*) ;;
+			*) ports="${ports}${ports:+ }${port}" ;;
+		esac
+	done
+
+	# Single-NIC fallback: if WAN claimed the only physical port, move it to LAN
+	# so the headless device stays reachable at 10.1.1.2.
+	if [ -z "$ports" ]; then
+		ports="$eths"
+		uci -q delete 'network.wan'
+		uci -q delete 'network.wan6'
+	fi
+
+	[ -n "$(uci -q get 'network.lan')" ] || uci -q set 'network.lan=interface'
+	# shellcheck disable=SC2086
+	set -- $ports
+	if [ "$#" -eq 1 ]; then
+		uci -q set "network.lan.device=$1"
+	else
+		br_sec="$(find_device_section 'br-lan')"
+		if [ -z "$br_sec" ]; then
+			uci -q delete 'network.opiblan'
+			uci -q set 'network.opiblan=device'
+			uci -q set 'network.opiblan.name=br-lan'
+			uci -q set 'network.opiblan.type=bridge'
+			br_sec="opiblan"
+		else
+			uci -q delete "network.${br_sec}.ports"
+		fi
+		for port in $ports; do
+			uci -q add_list "network.${br_sec}.ports=${port}"
+		done
+		uci -q set 'network.lan.device=br-lan'
+	fi
+fi
+
+uci -q set 'network.lan.proto=static'
+uci -q set 'network.lan.ipaddr=10.1.1.2'
+uci -q set 'network.lan.netmask=255.255.255.0'
+uci -q delete 'network.lan.gateway'
+uci -q delete 'network.lan.dns'
+[ -n "$(uci -q get 'network.lan.ip6assign')" ] || uci -q set 'network.lan.ip6assign=60'
+
+# Enable multi-core packet steering and irqbalance on SMP devices by default.
+cpu_count="$(grep -c '^processor' /proc/cpuinfo 2>/dev/null || echo 1)"
+if [ "${cpu_count:-1}" -gt 1 ]; then
+	if [ -n "$(uci -q get 'network.globals')" ] && [ -z "$(uci -q get 'network.globals.packet_steering')" ]; then
+		uci -q set 'network.globals.packet_steering=1'
+	fi
+	if [ -f /etc/config/irqbalance ] && [ -n "$(uci -q get 'irqbalance.irqbalance')" ]; then
+		uci -q set 'irqbalance.irqbalance.enabled=1'
+		uci -q commit irqbalance || true
+	fi
+fi
+
+if ! uci -q commit network; then
+	logger -p daemon.err -t opib-network "Failed to commit network UCI configuration"
+	exit 1
+fi
+
+if [ -f /etc/config/dhcp ]; then
+	[ -n "$(uci -q get 'dhcp.lan')" ] || uci -q set 'dhcp.lan=dhcp'
+	uci -q set 'dhcp.lan.interface=lan'
+	uci -q set 'dhcp.lan.ignore=0'
+	uci -q set 'dhcp.lan.start=100'
+	uci -q set 'dhcp.lan.limit=150'
+	uci -q set 'dhcp.lan.leasetime=12h'
+	[ -n "$(uci -q get 'dhcp.lan.ra')" ] || uci -q set 'dhcp.lan.ra=server'
+	[ -n "$(uci -q get 'dhcp.lan.dhcpv6')" ] || uci -q set 'dhcp.lan.dhcpv6=server'
+	if ! uci -q commit dhcp; then
+		logger -p daemon.err -t opib-network "Failed to commit dhcp UCI configuration"
+		exit 1
+	fi
+fi
+
+if [ -f /etc/config/system ]; then
+	uci -q set 'system.opib_state=opib'
+	uci -q set 'system.opib_state.network_inited=1'
+	uci -q commit system || true
+fi
+
+logger -t opib-network "lan=10.1.1.2/24 device=$(uci -q get 'network.lan.device')" 2>/dev/null
+exit 0

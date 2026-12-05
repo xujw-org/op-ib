@@ -2,11 +2,11 @@ name: X86-OpenWrt
 
 on:
   schedule:
-    - cron: '0 2 */3 * *'
+    - cron: '0 2 1-28/3 * *'
   workflow_dispatch:
     inputs:
       version:
-        description: "OpenWrt version or series (e.g. 25.12, 24.10, or latest)"
+        description: "OpenWrt 25.x version or series (e.g. 25.12.6, 25.12, or latest)"
         required: false
         type: string
         default: "latest"

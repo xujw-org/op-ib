@@ -1,0 +1,123 @@
+#!/bin/sh
+# Reset OpenWrt /overlay while preserving core network, credentials, sentinel
+# state, OverlayFS workdir, and uci-defaults whiteouts.
+
+set -eu
+
+YES=0
+DRY_RUN=0
+
+usage() {
+	cat <<'EOF'
+Usage: fuck [OPTIONS]
+
+Reset /overlay while preserving core router configs, credentials, and app data.
+
+Options:
+  -y, --yes, --force  Skip interactive confirmation prompt
+  -n, --dry-run       Show paths that would be removed without deleting or rebooting
+  -h, --help          Show this help message
+EOF
+}
+
+while [ "$#" -gt 0 ]; do
+	case "$1" in
+		-y|--yes|--force)
+			YES=1
+			;;
+		-n|--dry-run)
+			DRY_RUN=1
+			;;
+		-h|--help)
+			usage
+			exit 0
+			;;
+		*)
+			printf 'ERROR: unknown option: %s\n' "$1" >&2
+			usage >&2
+			exit 1
+			;;
+	esac
+	shift
+done
+
+if [ -d /overlay ]; then
+	OVERLAY_DIR=/overlay
+elif [ -d /rom/overlay ]; then
+	OVERLAY_DIR=/rom/overlay
+else
+	printf 'ERROR: /overlay partition not found (ext4 rootfs does not use overlayfs).\n' >&2
+	exit 1
+fi
+
+if [ ! -d "$OVERLAY_DIR/upper" ]; then
+	printf 'ERROR: %s/upper directory not found; refusing to run.\n' "$OVERLAY_DIR" >&2
+	exit 1
+fi
+
+if [ "$DRY_RUN" -eq 0 ] && [ "$YES" -eq 0 ]; then
+	if [ ! -t 0 ]; then
+		printf 'ERROR: refusing non-interactive reset without -y/--yes.\n' >&2
+		exit 1
+	fi
+	printf 'Reset %s while preserving core configs and reboot? [y/N]: ' "$OVERLAY_DIR"
+	IFS= read -r ans || ans=""
+	case "$ans" in
+		y|Y|yes|YES) ;;
+		*)
+			printf 'Aborted.\n'
+			exit 0
+			;;
+	esac
+fi
+
+clean_except() {
+	dir="$1"
+	keep_pattern="$2"
+	[ -d "$dir" ] || return 0
+	(
+		cd "$dir" || exit 0
+		for item in * .*; do
+			[ -e "$item" ] || [ -L "$item" ] || continue
+			case "$item" in
+				.|..) continue ;;
+			esac
+			# Preserve OverlayFS whiteout character devices (0,0) in kept dirs.
+			if [ -c "$item" ]; then
+				continue
+			fi
+			if ! printf '%s\n' "$item" | grep -qE "^(${keep_pattern})$"; then
+				if [ "$DRY_RUN" -eq 1 ]; then
+					printf '[dry-run] rm -rf %s/%s\n' "$dir" "$item"
+				else
+					rm -rf -- "$item"
+				fi
+			fi
+		done
+	)
+}
+
+# Keep upper, work (active OverlayFS workdir), and .fs_state.
+clean_except "$OVERLAY_DIR" 'upper|work|\.fs_state'
+clean_except "$OVERLAY_DIR/upper" 'etc|usr'
+clean_except "$OVERLAY_DIR/upper/usr" 'share'
+clean_except "$OVERLAY_DIR/upper/usr/share" 'unblockneteasemusic|passwall'
+
+# Keep uci-defaults (whiteouts), dropbear (SSH keys), credentials, TLS certs,
+# opib-release metadata, UCI config dir, and proxy/app state directories.
+clean_except "$OVERLAY_DIR/upper/etc" \
+	'uci-defaults|config|dropbear|shadow|passwd|group|uhttpd\.crt|uhttpd\.key|opib-release|homeproxy|nikki|daeuniverse|dae|daed|daed-next|honk|zerotier|tailscale|wireguard|smartdns|mosdns|adguardhome|ssrplus|openclash|passwall|bench\.log|fucked|autotimeset'
+
+# Keep system (sentinels/hostname/NTP), network/firewall/auth, and op-ib app configs.
+clean_except "$OVERLAY_DIR/upper/etc/config" \
+	'system|network|dhcp|firewall|wireless|dropbear|luci|uhttpd|ttyd|tinyproxy|upnpd|sqm|fstab|watchcat|homeproxy|nikki|daeuniverse|flowcone|natmapt|bandix|arpbind|ap_modem|ddns|zerotier|3cat|airconnect|vantage|mosdns'
+
+if [ "$DRY_RUN" -eq 1 ]; then
+	printf 'Dry run complete. No files were deleted.\n'
+	exit 0
+fi
+
+sync
+printf 'Overlay cleanup complete. Rebooting in 3 seconds...\n'
+sleep 3
+reboot

@@ -33,9 +33,9 @@
 | **D1** | **`99-ttyd` 免密 Root Shell vs 安全性** | `files/etc/uci-defaults/99-ttyd` 默认 `/bin/sh -l` 监听 `@lan:7681` 且无 `check_origin='1'`，存在局域网零认证接管与浏览器跨站 WebSocket 劫持（CSWSH）风险。 | **A（推荐）**：默认改为 `command='/bin/login'` + `check_origin='1'`，保留配置升级不覆写；<br>**B**：仅监听 `127.0.0.1` 经 LuCI 鉴权反代；<br>**C**：维持免密，但强制补 `check_origin='1'`、首次初始化哨兵并在文档显式警示风险。 | **已选 A（第一批已落地）**：改为 `/bin/login` + `check_origin='1'` 与首次初始化哨兵（见 P0-7、P0-8）。 |
 | **D2** | **移除 `addition-trans-zh` 后的中文界面 / 时区 / 国内 NTP 策略** | `addition-trans-zh` 已删且 ImmortalWrt 排除 `-default-settings-chn`，`README.md:14` 仍宣称“首次开机初始化中文环境、国内 NTP 与镜像源”，而 `packages.common:7-29` 仍预装 23 个 `luci-i18n-*-zh-cn` 但无初始化脚本。 | **A（推荐）**：新增带升级哨兵的 `zzz-05-opib-locale`，首次开机写入 `luci.main.lang='zh_cn'`、`Asia/Shanghai` 与国内 NTP，并按实情修正镜像源描述；<br>**B**：放弃开箱中文化，删减冗余文档承诺并评估精简语言包。 | **已选 A（第三批落地）**：新增首启中文化、时区与国内 NTP 脚本（见 P2-4）。 |
 | **D3** | **4 套代理核心全量内置 vs 可选分层** | `packages.common:32-38` 对含 1GB RAM NanoPi 在内的全部设备同时内置 `homeproxy`（sing-box）、`nikki`（mihomo）、`dae`、`honk` 与 `vmlinux-btf`，额外增加 80–120 MB rootfs 且易冲突。 | **A（推荐）**：拆为 `profiles/features/proxy-*.list`，提供默认精简核心（或 1–2 套）+ 按需构建/参数选择；<br>**B**：仅 x86 保留全量，ARM64（NanoPi）默认精简；<br>**C**：维持全量，但明确文档提醒互斥且严格做 `vmlinux-btf` 内核 ABI 校验。 | **已选 C（第三批落地）**：全平台维持 4 套全量内置，仅修复 ImmortalWrt `-vmlinux-btf`、离线 BTF 软链与 ABI 校验并补齐互斥文档（见 P1-9）。 |
-| **D4** | **ImmortalWrt 上 `nft_fullcone` 与 `luci-app-flowcone` 分工与文档纠偏** | `OpenWrt-Add` 打包的 `flowcone.config` 默认 `option enable_v4 '1'` 开机自启（`START=99`，注入 `10-flowcone.nft` pre-chain 与 TCX eBPF），与 ImmortalWrt 上 `99-fullcone` 开启的原生 `nft_fullcone`（同为 UDP Full-Cone NAT）开箱即**双重并发生效**；`README.md:17` 对两者协议分工描述与实际相反。 | **A（推荐）**：ImmortalWrt 默认仅启用原生 `nft_fullcone`（或 `fullcone='2'` 按 zone 启用）并默认不启用/不预装 `flowcone`，OpenWrt/iStoreOS 使用 `flowcone`；<br>**B**：全上游统一使用 `flowcone`，移除 `99-fullcone`。 | **已选 A（第二批落地）**：ImmortalWrt 仅用原生 `nft_fullcone`（排除 `flowcone`），OpenWrt 与 iStoreOS 使用 `flowcone`，同步修正文档（见 P2-12、P2-4）。 |
-| **D5** | **x86 Linux 6.12 上 `kmod-r8125` vs 主线 `kmod-r8169`** | `packages.x86_64:11-12` 同时包含 `kmod-r8169` 与 `kmod-r8125`，在 Linux 6.12 上共同匹配 RTL8125 PCI ID（`10ec:8125`）存在探针竞争，且 ImmortalWrt 的 `Device/generic` 原生内置 `kmod-r8125`/`kmod-r8168`，叠加 `OpenWrt-Add` 置顶触发 ABI 冲突后被反向排除。 | **A（推荐）**：6.12 上统一使用主线 `kmod-r8169` + 固件，移除 `kmod-r8125` 并显式传入 `-kmod-r8125 -kmod-r8168`（仅从 `packages.x86_64` 删除无法剥离 ImmortalWrt 目标默认包）；<br>**B**：保留 out-of-tree `kmod-r8125`，隔离第三方源仅从各上游官方源安装并处理与 `r8169` 的驱动竞争。 | **已选 A（第二批落地）**：统一使用主线 `kmod-r8169` 并显式排除 `-kmod-r8125 -kmod-r8168`，同时隔离第三方源优先级（见 P1-6）。 |
-| **D6** | **`/usr/bin/fuck`（`clean-overlay.sh`）重构入库 vs 回归原生 `firstboot`** | `scripts/build.sh:177-180` 拉取的 `clean-overlay.sh` 无交互确认、挂载态直接删 `/overlay/work`、误删 `/overlay/upper/etc/uci-defaults` whiteout 引发重启后 `99-*` 复活覆写网络并击穿 `system` 哨兵，且漏保 `/etc/dropbear` 与 `/etc/homeproxy`。 | **A（推荐）**：收归 `files/usr/bin/fuck` 自主维护，补交互确认/`-y`、保留 `work` 与 `uci-defaults` whiteout 及 `dropbear`/`system`/`homeproxy`；<br>**B**：移除 `/usr/bin/fuck`，文档引导使用 OpenWrt 标准 `firstboot -y && reboot` 或保留配置 `sysupgrade`。 | **已选 A（第二批落地）**：收归 `files/usr/bin/fuck` 重写修复并移除构建期远端脚本下载（见 P0-10）。 |
+| **D4** | **ImmortalWrt 上 `nft_fullcone` 与 `luci-app-flowcone` 分工与文档纠偏** | `OpenWrt-Add` 打包的 `flowcone.config` 默认 `option enable_v4 '1'` 开机自启（`START=99`，注入 `10-flowcone.nft` pre-chain 与 TCX eBPF），与 ImmortalWrt 上 `99-fullcone` 开启的原生 `nft_fullcone`（同为 UDP Full-Cone NAT）开箱即**双重并发生效**；`README.md:17` 对两者协议分工描述与实际相反。 | **A（推荐）**：ImmortalWrt 默认仅启用原生 `nft_fullcone`（或 `fullcone='2'` 按 zone 启用）并默认不启用/不预装 `flowcone`，OpenWrt/iStoreOS 使用 `flowcone`；<br>**B**：全上游统一使用 `flowcone`，移除 `99-fullcone`。 | **已选 A（第二批已落地）**：ImmortalWrt 仅用原生 `nft_fullcone`（排除 `flowcone`），OpenWrt 与 iStoreOS 使用 `flowcone`，第三批同步修正文档（见 P2-12、P2-4）。 |
+| **D5** | **x86 Linux 6.12 上 `kmod-r8125` vs 主线 `kmod-r8169`** | `packages.x86_64:11-12` 同时包含 `kmod-r8169` 与 `kmod-r8125`，在 Linux 6.12 上共同匹配 RTL8125 PCI ID（`10ec:8125`）存在探针竞争，且 ImmortalWrt 的 `Device/generic` 原生内置 `kmod-r8125`/`kmod-r8168`，叠加 `OpenWrt-Add` 置顶触发 ABI 冲突后被反向排除。 | **A（推荐）**：6.12 上统一使用主线 `kmod-r8169` + 固件，移除 `kmod-r8125` 并显式传入 `-kmod-r8125 -kmod-r8168`（仅从 `packages.x86_64` 删除无法剥离 ImmortalWrt 目标默认包）；<br>**B**：保留 out-of-tree `kmod-r8125`，隔离第三方源仅从各上游官方源安装并处理与 `r8169` 的驱动竞争。 | **已选 A（第二批已落地）**：统一使用主线 `kmod-r8169` 并显式排除 `-kmod-r8125 -kmod-r8168`，同时将第三方源后置（见 P1-6）。 |
+| **D6** | **`/usr/bin/fuck`（`clean-overlay.sh`）重构入库 vs 回归原生 `firstboot`** | `scripts/build.sh:177-180` 拉取的 `clean-overlay.sh` 无交互确认、挂载态直接删 `/overlay/work`、误删 `/overlay/upper/etc/uci-defaults` whiteout 引发重启后 `99-*` 复活覆写网络并击穿 `system` 哨兵，且漏保 `/etc/dropbear` 与 `/etc/homeproxy`。 | **A（推荐）**：收归 `files/usr/bin/fuck` 自主维护，补交互确认/`-y`、保留 `work` 与 `uci-defaults` whiteout 及 `dropbear`/`system`/`homeproxy`；<br>**B**：移除 `/usr/bin/fuck`，文档引导使用 OpenWrt 标准 `firstboot -y && reboot` 或保留配置 `sysupgrade`。 | **已选 A（第二批已落地）**：收归 `files/usr/bin/fuck` 重写修复并移除构建期远端脚本下载（见 P0-10）。 |
 
 > 另已拍板：**P2-6** 仅构建 `squashfs` 镜像（禁用 `ext4`）；**P2-13** 补装 `luci-ssl`（保持 `redirect_https='0'` 兼顾 HTTP/HTTPS）。
 
@@ -52,7 +52,7 @@
   - **预期收益**：彻底消除 CI 命令注入面与特殊字符引发的脚本异常。
   - **工作量/风险**：低 / 极低。
 
-- [ ] **P0-2：重构 `Cleaning.yml` 消除浮动分支供应链风险、静默吞错与误删 `istoreos-snapshot`**
+- [x] **P0-2：重构 `Cleaning.yml` 消除浮动分支供应链风险、静默吞错与误删 `istoreos-snapshot`**
   - **涉及文件**：`.github/workflows/Cleaning.yml:1-41`
   - **现状与根因**：① 3 个第三方 Action（`delete-older-releases@master`、`gha-remove-artifacts@main`、`delete-workflow-runs@main`）全指向可变主干分支，上游被篡改即带写权限执行；② 未声明 `permissions`，默认 token 收敛为只读时全部失败；③ 每步设 `continue-on-error: true` 掩盖鉴权/API/Node 故障；④ `delete-older-releases` 按 `created_at` 排序保留 20 个并 `delete_tags: true`，长期复用的滚动标签 `istoreos-snapshot` 最早创建，超 20 个点版本后将被连带删 Release 与 tag。
   - **具体优化方案**：移除 3 个第三方 Action——用 `upload-artifact` 原生 `retention-days` 替代 artifact 清理；与 `Cleanup-Release-Assets.yml` 合并改用 Runner 内置 `gh api`/Python，按上游分组保留 Release 并显式豁免 `istoreos-snapshot`；声明最小 `permissions` 并移除 `continue-on-error: true`。
@@ -73,14 +73,14 @@
   - **预期收益**：符合最小权限原则，修复 Fork 与安全加固环境下的必然启动失败。
   - **工作量/风险**：极低 / 极低。
 
-- [ ] **P0-5：补齐构建期供应链与完整性校验（ImageBuilder、签名公钥、远端脚本）**
+- [x] **P0-5：补齐构建期供应链与完整性校验（ImageBuilder、签名公钥、远端脚本）**
   - **涉及文件**：`scripts/build.sh:117-125, 130-132, 177-183`
   - **现状与根因**：① OpenWrt/ImmortalWrt ImageBuilder 下载后未校验同目录 `sha256sums`（及 `.asc`），损坏或遭篡改的归档会被直接解压并运行宿主机 `make image`；② `custom-feed.rsa.pub` 每次从与 `packages.adb` 同域的 `qiusimons.github.io/OpenWrt-Add` 动态拉取并直接打入 `/etc/apk/keys/`，无公钥固定/指纹校验，站点被控即击穿签名校验；③ `/usr/bin/fuck` 从浮动 `master` 拉取 `clean-overlay.sh` 并 `chmod +x` 成为固件内 root 清盘工具，无 commit SHA 与 SHA-256 校验（且该脚本自身存在严重运行期逻辑缺陷，见 **P0-10**）。
   - **具体优化方案**：下载 OpenWrt/ImmortalWrt 同目录 `sha256sums` 校验归档；将 `custom-feed.rsa.pub` 固定入库或校验固定 SHA-256 指纹；彻底禁止浮动分支拉取 `clean-overlay.sh`，按 **D6 / P0-10** 收归仓库自主维护或移除。
   - **预期收益**：闭合构建期最核心的供应链投毒与损坏归档风险。
   - **工作量/风险**：低 / 极低（更新上游公钥时同步更新哈希）。
 
-- [ ] **P0-6：修复源拉取瞬时故障误判为“包不存在”、增加关键包熔断保护并显式解耦 `f2fsck`**
+- [x] **P0-6：修复源拉取瞬时故障误判为“包不存在”、增加关键包熔断保护并显式解耦 `f2fsck`**
   - **涉及文件**：`scripts/build.sh:247-250, 260-298`、`profiles/packages.common:63, 80-81`
   - **现状与根因**：① `download_failure_in_log` 仅在 `[ -z "$skipped" ]` 时触发（290–291 行），当 `OpenWrt-Add` 或上游 feed 索引瞬时 503/超时时，`apk` 同时输出下载错误与 20+ 个 `(no such package):`，导致 `skipped` 非空、绕过重试并把所有第三方插件全部静默剔除，下一轮“成功”产出空壳固件；② `download_failure_in_log` 仅匹配 `wget`/`opkg_download`/`HTTP/1.[01]`，遗漏 `apk` v3 原生网络错误（`temporary error`/`network error`/`DNS lookup`/`timed out`/HTTP2/502-504）；③ 无关键包保护，若 `dnsmasq-full` 被跳过而 `-dnsmasq` 保留，会产出无 DHCP/DNS 的断网固件（`luci` 同理）；④ `1024 MiB` 分区下 squashfs overlay 会格式化为 F2FS，但 OpenWrt `x86`/`rockchip` 默认仅安装 `mkf2fs`（不含 `/usr/sbin/fsck.f2fs`），当前全靠第三方源的 `luci-app-partexp` 间接拉入 `+f2fs-tools`，一旦 `partexp` 被跳过或精简，异常断电后 `fstools` 将无法修复 F2FS 而退回只读 `/tmp/root`。
   - **具体优化方案**：将下载/索引拉取失败检测提前到包剔除逻辑之前并补全 `apk` v3 网络错误正则；在 `profiles/packages.common` 紧邻 `kmod-fs-f2fs` 显式加入 `f2fsck`；定义 `REQUIRED_PACKAGES`（如 `luci`、`dnsmasq-full`、`ethtool`、`kmod-fs-f2fs`、`f2fsck`）与单轮跳过数量上限/整源失败熔断，触碰即 `die`。
@@ -108,7 +108,7 @@
   - **预期收益**：消除老旧/非 HWP Intel 软路由开机即降频锁死的严重性能退化，并统一优化 AMD 软路由能效。
   - **工作量/风险**：低 / 极低。
 
-- [ ] **P0-10：重构或退役 `/usr/bin/fuck`（`clean-overlay.sh`），消除挂载态删 `work`、whiteout 丢失致配置被重置与 SSH 锁死 Bug** *(跨层合并)*
+- [x] **P0-10：重构或退役 `/usr/bin/fuck`（`clean-overlay.sh`），消除挂载态删 `work`、whiteout 丢失致配置被重置与 SSH 锁死 Bug** *(跨层合并)*
   - **涉及文件**：`scripts/build.sh:176-180`、`README.md:107`（新增或移除 `files/usr/bin/fuck`）
   - **现状与根因**：审计上游 `clean-overlay.sh` 源码发现多处严重运行期缺陷：① `clean_except "$OVERLAY_DIR" 'upper|\.fs_state'` 在 `/` 仍挂载读写时直接 `rm -rf /overlay/work` 并删改 `/overlay/upper`，违反 Linux OverlayFS 规范（易引发 dcache 错乱与脏页回写覆盖）；② 未保留 `/overlay/upper/etc/uci-defaults`，删除首次开机生成的 `c 0,0` whiteout 后导致重启时 `/rom/etc/uci-defaults/*` 全部复活重跑，直接把该脚本第 41 行特意保留的 `/etc/config/network` 与 `dhcp` 再次重置为 `10.1.1.2/24`，并因删除 `/etc/config/system` 直接击穿 **P0-7** 的初始化哨兵；③ 保留了 `/etc/config/homeproxy` 却在 `/etc` 层漏保 `/etc/homeproxy`（丢失规则集与证书），删除 `/etc/dropbear`（仅用公钥登录的用户重启即 SSH 失联），删除 `ttyd`/`tinyproxy`/`upnpd`/`3cat`/`bandix`/`natmapt`/`luci` 配置；④ `[ -e "$item" ]` 未加 `[ -L "$item" ]` 漏删悬空软链，且无任何交互确认，误敲 `fuck` 即清盘并在 5 秒后重启。
   - **具体优化方案**：按权衡项 **D6** 落地——若保留则将脚本收归仓库 `files/usr/bin/fuck` 自主维护（强制 TTY 交互确认或显式 `-y`/`--force`、保留 `work` 与 `uci-defaults` whiteout 及 `dropbear`/`system`/`homeproxy`、修正 `[ -e "$item" ] || [ -L "$item" ]` 悬空软链判断，并移除 `build.sh` 远端下载）；若退役则直接删除 `build.sh:176-180` 并在 `README.md` 引导使用标准 `firstboot -y && reboot`。
@@ -117,21 +117,21 @@
 
 ### P1 — 高收益稳定性、安全与性能改进
 
-- [ ] **P1-1：拆分独立 `publish` Job 消除并发发布 Release 竞态、正文错乱与过宽写权限**
+- [x] **P1-1：拆分独立 `publish` Job 消除并发发布 Release 竞态、正文错乱与过宽写权限**
   - **涉及文件**：`.github/workflows/OpenWrt-Matrix.yml:41-42, 169-199`
   - **现状与根因**：① 多目标矩阵（如 `X86,R2S,R4S`）并发向同一 `tag` 创建/更新 Release，首次建 tag 存在 HTTP 422 竞态；② Release 正文硬编码 `*combined-efi.img.gz：UEFI 启动镜像`（NanoPi 实为 `*sysupgrade.img.gz`），正文引用单个 `${{ matrix.name }}` 导致后完成 job 覆盖先完成说明，且第 193 行硬编码仓库 URL `xujw-org/op-ib`；③ 顶层 `contents: write` 让 `setup` 与运行外部工具的 `build` job 均持有写权限；`ncipollo/release-action@v1` 未钉死 commit SHA。
   - **具体优化方案**：将发布拆为独立下游 `publish` job（`needs: [setup, build]`，`if: always()` 配合产物存在校验），仅 `publish` 声明 `permissions: contents: write`（`setup`/`build` 降为 `contents: read`）；用 `actions/download-artifact` 汇总产物，改用 Runner 内置 `gh release`（或 SHA 固定 action）单次原子发布，并按实际产物动态生成说明（使用 `${{ github.repository }}`）。
   - **预期收益**：根除发布竞态与正文错乱、收缩写权限攻击面、减少第三方 Action 依赖。
   - **工作量/风险**：中 / 低。
 
-- [ ] **P1-2：合并双份版本解析逻辑、修复 Fallback 死代码与正则误匹配并补前置校验** *(跨层合并)*
+- [x] **P1-2：合并双份版本解析逻辑、修复 Fallback 死代码与正则误匹配并补前置校验** *(跨层合并)*
   - **涉及文件**：`.github/workflows/OpenWrt-Matrix.yml:55-102, 107-125`、`scripts/build.sh:46-89, 144-145`
   - **现状与根因**：① CI 与 `build.sh` 复制维护了两份几乎相同且带同款 Bug 的版本解析代码及硬编码 `25.12`/`25.12.6`；② 两处均先将空/`latest` 改写为 `req="25.12"`，令 `${req:-25.12.6}` 成为死代码——当上游 HTTP 与 `git ls-remote` 均失败时会输出无效的 `"25.12"` 拼接出必 404 的 URL；③ `build.sh:62` `grep -qx` 缺 `-F --`（`.` 当通配符），第 75 行前缀匹配无点边界（`25.1` 可误中 `25.12.6`），仅发 `-rc` 的分支会落空；④ `curl` 缺超时、`git ls-remote` 可能选中尚未发布 ImageBuilder 的新 tag；`OpenWrt-Matrix.yml:124-125` 未拦截空矩阵及 `istoreos` + 非 `X86`（浪费 runner 和 `apt-get` 后才失败）。
   - **具体优化方案**：抽离单一脚本 `scripts/resolve-version.sh`（或 `build.sh --resolve-version`）供 CI 与本地共用；优先读取结构化元数据（如 `downloads.openwrt.org/.versions.json`）并加 `--connect-timeout`/`--max-time` 与 `curl -fsI` 可达性校验；修复 `-F --`、点号边界与有效回退/报错；在 `setup` 阶段前置校验 `targets` 非空与 `istoreos` 仅允许 `X86`。
   - **预期收益**：消除版本解析 404 隐患与双份代码漂移，非法输入秒级快速失败。
   - **工作量/风险**：低 / 极低。
 
-- [ ] **P1-3：CI 构建加速（ImageBuilder 缓存、精简 `apt-get`、移除无效 Checkout）**
+- [x] **P1-3：CI 构建加速（ImageBuilder 缓存、精简 `apt-get`、移除无效 Checkout）**
   - **涉及文件**：`.github/workflows/OpenWrt-Matrix.yml:52-53, 139-146`
   - **现状与根因**：① `setup` job 当前未读取仓库文件却执行 `actions/checkout@v6`（若后续共用 `resolve-version.sh`/`targets.json` 则保留）；② 第 139–146 行每次安装已无用的 `qemu-utils`（提交 `83ed810` 已禁虚拟机镜像格式）及非 ImageBuilder 必需的 `libncurses5-dev`/`xsltproc`/`libssl-dev`；③ 无任何 `actions/cache`，固定点版本 OpenWrt/ImmortalWrt（150–250 MiB）与来自 `fw20.koolcenter.com` 的 iStoreOS（344 MiB）以及 NanoPi 多板并行每次全量重下解压。
   - **具体优化方案**：精简 `apt-get` 仅安装 `ubuntu-24.04` 确实缺失的 ImageBuilder 依赖；用 `actions/cache` 缓存下载归档——OpenWrt/ImmortalWrt 以 `upstream-target-subtarget-version` 为 key，iStoreOS 以 `curl -sI` 返回的 `ETag`/`Last-Modified` 为 key（既缓存又防陈旧）。
@@ -152,21 +152,21 @@
   - **预期收益**：彻底保证跨平台 LF 一致，消除 WSL 本地构建与固件运行期 CRLF 故障。
   - **工作量/风险**：极低 / 极低。
 
-- [ ] **P1-6：隔离第三方源优先级并理顺 x86 Realtek 网卡驱动（`kmod-r8125` vs `kmod-r8169`）**
+- [x] **P1-6：隔离第三方源优先级并理顺 x86 Realtek 网卡驱动（`kmod-r8125` vs `kmod-r8169`）**
   - **涉及文件**：`scripts/build.sh:134-139, 227-244, 277-288`、`profiles/packages.x86_64:11-12`
   - **现状与根因**：① `build.sh:138` 将 `QiuSimons/OpenWrt-Add` 无标签置顶写入 `${IB_DIR}/repositories`，使其针对最新 OpenWrt 内核编译的 `kmod-r8125`/`kmod-r8168` 覆盖 ImmortalWrt 官方源匹配内核的驱动并触发 ABI 冲突，随后第 280–284 行追加 `-kmod-r8125 -kmod-r8168` 反而将 ImmortalWrt 原生驱动彻底剥离；② `packages.x86_64:11-12` 并存主线 `kmod-r8169` 与 `kmod-r8125`，在 Linux 6.12 上竞争同一 `10ec:8125` PCI ID；③ ImmortalWrt 的 `x86/64` `Device/generic` 原生 `DEVICE_PACKAGES` 已包含 `kmod-r8125` 与 `kmod-r8168`，仅从 `packages.x86_64` 删除无法移除它们。
   - **具体优化方案**：按权衡项 **D5** 明确驱动选型（推荐 6.12 统一使用主线 `kmod-r8169` + 固件，移除 `kmod-r8125` 并在 `PACKAGES` 显式追加 `-kmod-r8125 -kmod-r8168` 剥离目标默认包）；对 `OpenWrt-Add` 研究使用 APK 仓库标签（`@custom`）或按内核 ABI 一致性控制其 `kmod-*` 可见性，防止第三方源抢占上游内核模块。
   - **预期收益**：修复 ImmortalWrt x86 丢失 Realtek 驱动隐患，消除驱动探针竞争与无效重编。
   - **工作量/风险**：中 / 中（需在 OpenWrt 与 ImmortalWrt x86 实测验证）。
 
-- [ ] **P1-7：修复 `conflicting_packages_from_log()` 解析缺陷、间接依赖剔除漏洞与重试 5 轮空转死循环 Bug**
+- [x] **P1-7：修复 `conflicting_packages_from_log()` 解析缺陷、间接依赖剔除漏洞与重试 5 轮空转死循环 Bug**
   - **涉及文件**：`scripts/build.sh:232-244, 265-289, 300-309`、`profiles/packages.common:37`
   - **现状与根因**：① 280–288 行即使 `-${pkg}` 已在前一轮加入 `$kept`，仍无条件记入 `conflict_skipped`，导致 `$kept` 与上轮 `$PACKAGES` 完全一致时依然白白空转完 5 轮 `make image`；② ImageBuilder 的 `-pkg` 仅从顶层请求列表（APK `world`）过滤该包，无法阻止其他顶层包通过依赖拉入它——当 `$PACKAGES` 请求的 `luci-app-flowcone`、`dae`、`honk` 间接依赖的 `kmod-*` 或库发生 ABI 冲突/缺失时，仅追加 `-kmod-*` 而保留上层插件仍会反复失败（加上无进展熔断后会直接中止整次构建而非跳过该插件）；③ 243 行 `sed "s/-${kernel_abi}.*//"` 未转义 `${kernel_abi}` 中的 `.`，242 行硬编码 `^kmod-.*-[0-9]` 遗漏 `vmlinux-btf` 与依赖链错误；239 行 `sed -n '/breaks:/,/satisfies:/p'` 缺尾标记会匹配到文件末；④ 265/280 行未加引号展开变量存在 glob 风险，循环内反复派生数百子进程。
   - **具体优化方案**：增加无进展熔断（`[ "$kept" = "$PACKAGES" ] && die ...`）；转义 `kernel_abi`，解析 `ERROR: unable to select packages:` 时追踪 `satisfies: world[<pkg>]` / `required by:` 反查并剔除触发冲突/缺依赖的顶层请求包（联动剔除对应 `luci-i18n-*-zh-cn`），覆盖 `vmlinux-btf` 与间接依赖链；改用 Bash 数组/关联数组管理包集合消除 glob 与子进程开销。
   - **预期收益**：避免冲突失败时浪费 5 倍 CI 时间，修复间接依赖冲突导致整包失败的解析盲区，提升脚本性能。
   - **工作量/风险**：低 / 低。
 
-- [ ] **P1-8：明确 APK 与 opkg（OpenWrt 24.10）兼容边界，消除半残兼容静默失败陷阱**
+- [x] **P1-8：明确 APK 与 opkg（OpenWrt 24.10）兼容边界，消除半残兼容静默失败陷阱**
   - **涉及文件**：`scripts/build.sh:113, 122, 128-139, 182-191, 223-224, 249`、`profiles/packages.common:9`
   - **现状与根因**：脚本保留了 `*.tar.xz` 与 `opkg` 错误解析，工作流提示也允许输入 `24.10`，但 128–139、182–191 行完全硬编码 APK 路径与 `packages.adb`，`packages.common:9` 写死 25.x 专属的 `luci-i18n-package-manager-zh-cn`。传入 `24.10` 时第三方源无法注入，会导致报错或静默剥离全部第三方插件。
   - **具体优化方案**：解压后按 `${IB_DIR}/repositories` vs `repositories.conf`（或 `.config` 的 `CONFIG_USE_APK=y`）探测包管理器——若仅支持 25.x APK，遇 opkg 立即 `die` 明确报错并清理 opkg 死代码；若确实要支持 24.10，则按双栈分支处理 feed 注入、overlay 路径与 `luci-i18n-opkg-zh-cn` 映射。
@@ -180,7 +180,7 @@
   - **预期收益**：大幅减小镜像体积、修复非匹配小版本下 CO-RE BTF 加载失败，降低低内存 ARM 与 eBPF 故障率。
   - **工作量/风险**：中 / 低。
 
-- [ ] **P1-10：修复 ImageBuilder 非原子解压缓存中毒、snapshot 陈旧复用、curl 无超时与 0 产物伪成功**
+- [x] **P1-10：修复 ImageBuilder 非原子解压缓存中毒、snapshot 陈旧复用、curl 无超时与 0 产物伪成功**
   - **涉及文件**：`scripts/build.sh:54, 104-126, 132, 179, 315-334`
   - **现状与根因**：① 117–125 行仅靠 `[ ! -d "$IB_DIR" ]` 判定缓存，若 `tar` 中途失败则半成品目录留存导致下次直接命中损坏缓存，且无 `trap` 清理残留压缩包；② `istoreos` 固定目录名 `istoreos-imagebuilder-x86-64.Linux-x86_64`，本地重复构建会永久复用过期 snapshot；③ 全部 `curl` 缺 `--connect-timeout`/`--max-time` 且不支持镜像源环境变量覆写（如 `OPENWRT_MIRROR`）；④ 326–334 行 `find | while` 在子 shell 执行且不校验匹配数量，0 产物时仍打印 `Build completed successfully` 并返回 0，同时 `OUTPUT_DIR` 未清理旧产物易混杂历史镜像。
   - **具体优化方案**：临时目录解压 + 完成后 `mv`（或 `.extracted` 哨兵）+ `trap` 清理；对 `snapshot` 增加刷新/ETag 校验；封装带超时、重试与镜像源覆写的 `download_with_fallback`；改用 `while IFS= read -r` + 进程替换计数，匹配数为 0 时 `die`；构建前按目标清理输出目录或输出至独立子目录。
@@ -194,14 +194,14 @@
   - **预期收益**：BBR 真正生效，且当 `kmod-tcp-bbr` 因 ABI 冲突被跳过时不报错。
   - **工作量/风险**：极低 / 极低。
 
-- [ ] **P1-12：修复 `01-maximize_nic_rx_tx_buffers` 解析缺陷、双次链路重置、TX Bufferbloat 与 Coalesce 原子失败**
+- [x] **P1-12：修复 `01-maximize_nic_rx_tx_buffers` 解析缺陷、双次链路重置、TX Bufferbloat 与 Coalesce 原子失败**
   - **涉及文件**：`files/etc/hotplug.d/net/01-maximize_nic_rx_tx_buffers:10-26`
   - **现状与根因**：① 16–17 行 `awk` 未限定 `Pre-set maximums:` 段且未校验正整数，遇 `n/a` 仍传入 `ethtool`，未对比 `Current`；② 19–20 行分两次调用 `ethtool -G`（先 `rx` 后 `tx`），导致支持调整的网卡上线连续触发两次 DMA 重分配与链路闪断；③ 盲目拉满 **TX** Ring（`igc`/`ixgbe`/`i40e` 4096、`mlx5` 8192）在硬件发送队列制造严重 Bufferbloat，抵消内置 `luci-app-sqm`（CAKE/FQ_Codel）与 BBR 效果，并在多队列 10G/25G 或 1GB NanoPi 上消耗大量不可换出 DMA 内存；④ 22–23 行合并 `adaptive-rx on adaptive-tx on` 为单次 ioctl，多数 Intel 网卡（`igb`/`igc`/`ixgbe`）不支持 `adaptive-tx on` 导致整条原子失败、连 `adaptive-rx` 一并失效；⑤ 26 行无论成败均打印成功日志、未过滤无线接口（`/wireless`、`/phy80211`）且缺末尾 `exit 0`。
   - **具体优化方案**：单次 `awk` 精准提取 `Pre-set maximums:` 与 `Current` 并校验正整数；为 RX/TX 设合理封顶（如 RX 上限 1024–2048，TX 保持默认或 ≤ 512–1024）；合并为单次 `ethtool -G "$NIC" rx ... tx ...`（失败再降级单项）；将 `adaptive-rx on` 与 `adaptive-tx on` 拆为两条独立命令；排除无线接口，仅实际成功变更时记录数值日志并补 `exit 0`。
   - **预期收益**：消除网卡双次闪断与 SQM/高延迟反效果，修复 `adaptive-rx` 静默失效，避免低内存 OOM。
   - **工作量/风险**：低 / 低。
 
-- [ ] **P1-13：修复 `99-network` CIDR 格式兼容性与空网桥/USB 网卡/单口机边界缺陷**
+- [x] **P1-13：修复 `99-network` CIDR 格式兼容性与空网桥/USB 网卡/单口机边界缺陷**
   - **涉及文件**：`files/etc/uci-defaults/99-network:12-73`
   - **现状与根因**：① 59–60 行写 `ipaddr='10.1.1.2/24'` 并删 `netmask`，虽 `netifd` 可解析但偏离 OpenWrt `/bin/config_generate` 标准（`ipaddr` + `netmask`），易导致假定 `ipaddr` 为纯 IPv4 的三方插件/脚本解析出错；② 13 行仅查 `br-lan` 节存在而不校验 `ports` 非空，会跳过损坏的空网桥；③ 32/39 行在 USB 网卡（如 NanoPi R2S/x86 `r8152`）未探测就绪或单口机 `wan` 占走唯一 `eth0` 导致 `ports` 为空时直接 `exit 0` 自删脚本，LAN 保持失效；33–36 行未处理 `wan.device` 为 VLAN（`eth0.2`）或网桥；19–20 行 `eth*` 未校验 `[ -d "$dev/device" ]` 与 `type=1`（可能混入虚拟/VLAN 接口）；④ 65 行未判 `[ -f /etc/config/dhcp ]` 且重建 LAN 时缺少 IPv6 默认项（`network.lan` 缺 `ip6assign`，`dhcp.lan` 缺 `ra`/`dhcpv6`）。
   - **具体优化方案**：改用标准 `ipaddr='10.1.1.2'` + `netmask='255.255.255.0'`；校验 `br-lan` 存在且 `ports` 非空；`lan_eths` 增加物理以太网校验并妥善处理 VLAN/网桥 `wan.device`；补 `/etc/config/dhcp` 存在性校验与 IPv6 默认项（注意 UCI 节归属：`option ip6assign '60'` 必须设在 **`network.lan`**，而 `ra='server'`、`dhcpv6='server'` 设在 **`dhcp.lan`**）；硬件未就绪或提交失败时打日志并 `exit 1`。
@@ -222,14 +222,14 @@
   - **预期收益**：符合 OpenWrt 启动生命周期规范，消除首启绑定竞态。
   - **工作量/风险**：极低 / 极低。
 
-- [ ] **P1-16：补齐固件内构建溯源元数据（`/etc/opib-release`）、统一矩阵构建日期并同步复用 Release 的 Git Tag** *(跨层合并)*
+- [x] **P1-16：补齐固件内构建溯源元数据（`/etc/opib-release`）、统一矩阵构建日期并同步复用 Release 的 Git Tag** *(跨层合并)*
   - **涉及文件**：`scripts/build.sh:168-192, 318`、`.github/workflows/OpenWrt-Matrix.yml:45-51, 194-196`、`.github/workflows/X86-{OpenWrt,ImmortalWrt,iStoreOS}.yml:5`
   - **现状与根因**：① 固件内未记录本仓库的 Git Commit SHA、构建时间与实际被跳过的 `SKIPPED_PACKAGES`，滚动构建或触发 ABI 跳包后，用户在路由器端无法自查对应的仓库提交与缺包清单；② `DATE_STR` 在各 `build` job 末尾独立计算，北京时间上午 08:00（UTC 00:00）前后触发多目标矩阵构建时，快慢任务会跨零点产出两个不同日期的文件名并多占清理保留名额（另 `0 2 */3 * *` 在大月 31 日与次月 1 日会连续两天触发）；③ 更新已有 Release（如 `istoreos-snapshot`、`openwrt-25.12.6`）时，GitHub Release API 不会移动既有的 Git tag 引用，导致仓库 tag 永久指向首次创建时的旧 commit，与当前发布固件源码脱节。
   - **具体优化方案**：在最终一轮镜像组装前向 `${OVERLAY_DIR}/etc/opib-release` 写入 `OPIB_REVISION`、`OPIB_BUILD_DATE`、`OPIB_UPSTREAM`、`OPIB_SKIPPED_PACKAGES`；在 `setup` job 统一生成单次 `build_date` 透传给 `build.sh`；复用/滚动 tag 发布时通过 `git tag -f && git push --force` 或 `gh api` 同步更新对应 Git tag ref。
   - **预期收益**：设备侧可一键溯源固件来源与缺包状态，消除跨零点产物分裂与 tag/固件版本错位。
   - **工作量/风险**：低 / 极低。
 
-- [ ] **P1-17：补充 QUIC 代理 UDP 缓冲区调优、多核中断均衡（`irqbalance` / `packet_steering`）与 x86 CPU 微码** *(跨层合并)*
+- [x] **P1-17：补充 QUIC 代理 UDP 缓冲区调优、多核中断均衡（`irqbalance` / `packet_steering`）与 x86 CPU 微码** *(跨层合并)*
   - **涉及文件**：`files/etc/sysctl.d/`、`profiles/packages.{common,x86_64}`
   - **现状与根因**：① Linux 默认 `net.core.rmem_max` / `wmem_max` 仅 208 KiB，内置 `sing-box`（HomeProxy）与 `mihomo`（Nikki）运行 Hysteria2 / TUIC / QUIC 时触发 `quic-go` 缓冲区不足告警并限制高带宽高延迟吞吐（WireGuard 同受影响）；② 移除 `autocore` 后未预装 `irqbalance` 也未启用 `network.globals.packet_steering`，NanoPi R2S/R2C（USB3 与 GMAC 硬中断同压 `cpu0`）、R4S（RK3399 大小核）及多队列 2.5G/10G x86 易出现单核 SoftIRQ 瓶颈；③ 核查 OpenWrt 25.12 `x86/64` 默认配置确认未包含 `intel-microcode` 与 `amd64-microcode`（对 N100/N305 等主机稳定性关键）。
   - **具体优化方案**：在 `sysctl.d` 适度提高 `net.core.rmem_max` / `wmem_max`（x86 可设 4–8 MiB，1GB ARM 可按内存分级设 2–4 MiB）；评估开启 `network.globals.packet_steering='1'` 及/或预装启用 `irqbalance`；在 `profiles/packages.x86_64` 补充 `intel-microcode` 与 `amd64-microcode`。
@@ -273,14 +273,14 @@
   - **预期收益**：合并前拦截常见回归，自动化维持 Actions 安全基线。
   - **工作量/风险**：低 / 极低。
 
-- [ ] **P2-6：全上游统一禁用未采集的冗余镜像格式、评估 `ext4` 取舍并将 `ROOTFS_PARTSIZE` 改为可配置**
+- [x] **P2-6：全上游统一禁用未采集的冗余镜像格式、评估 `ext4` 取舍并将 `ROOTFS_PARTSIZE` 改为可配置**
   - **涉及文件**：`scripts/build.sh:156-166, 216, 321-324`
   - **现状与根因**：① 156–158 行仅对 `immortalwrt` 禁用 `QCOW2/VDI/VMDK/VHDX`，且 x86 仍生成随后在 322–324 行被直接丢弃的传统 BIOS `combined.img.gz`（`CONFIG_GRUB_IMAGES`）与 `rootfs.tar.gz`（`CONFIG_TARGET_ROOTFS_TARGZ`），在 1024 MiB rootfs 下徒耗大量时间与磁盘；② 默认同时生成的 `1024 MiB` `ext4` 镜像（`CONFIG_TARGET_ROOTFS_EXT4FS`）使压缩耗时与发布体积翻倍，且 `ext4` 无 `/overlay`，既不支持 OpenWrt `firstboot` 恢复出厂，运行 `/usr/bin/fuck` 也会直接报错；③ 216 行将 `ROOTFS_PARTSIZE="1024"` 硬编码用于全部平台（含仅 1GB 内存且已内置 `luci-app-partexp` 的 NanoPi R2S/R2C），且无法经环境变量覆写。
   - **具体优化方案**：对全上游统一禁用未采集镜像格式（`QCOW2/VDI/VMDK/VHDX/ISO/TARGET_ROOTFS_TARGZ`，并验证禁用 `CONFIG_GRUB_IMAGES` 不影响 `CONFIG_GRUB_EFI_IMAGES`）；评估默认禁用 `CONFIG_TARGET_ROOTFS_EXT4FS`（仅构建 `squashfs` 或改为可选开关）；将 `ROOTFS_PARTSIZE` 改为可配置并按 x86/rockchip 设合理默认值。
   - **预期收益**：明显缩短构建与压缩时间、降低峰值磁盘与 Release 体积，改善低内存 ARM 刷机体验。
   - **工作量/风险**：低 / 低。
 
-- [ ] **P2-7：前移参数与工具校验、重写 `load_packages()` 修复空文件崩溃并删除冗余 `/etc/apk/arch` 覆盖逻辑**
+- [x] **P2-7：前移参数与工具校验、重写 `load_packages()` 修复空文件崩溃并删除冗余 `/etc/apk/arch` 覆盖逻辑**
   - **涉及文件**：`scripts/build.sh:7-17, 85, 92-102, 112, 138, 188-197`、`profiles/packages.rockchip:1-2`
   - **现状与根因**：① `PACKAGES_PROFILE` 在下载解压数百 MB ImageBuilder 后（195 行）才检查存在性，`TARGET` 在网络请求后校验，`istoreos` 未检 `SUBTARGET=64`，未检宿主机 `x86_64` 与必备工具（`zstd/make/curl/tar/awk/git`）；② `load_packages()` 在 `set -euo pipefail` 下遇仅剩注释/空行的 profile（`packages.rockchip` 仅余 1 行有效包）会因 `grep -v` 返回 1 崩溃，且未剥离 `\r`、行内 `#` 注释与重复项；③ 138 行 `sed -i "1i ..."` 强依赖 GNU sed 且有转义风险；④ 188–191 行对新建 `$OVERLAY_DIR` 写 `/etc/apk/arch` 会在打包时覆盖镜像原生 `/etc/apk/arch`，且经核查 `OpenWrt-Add` 的 `smart_fanout.py` 现已自动对 `aarch64_generic` 及 `cortex-a53/a55/a72/a76` 全部 ARM64 子架构独立生成索引，`rockchip/armv8` 原生架构即为 `aarch64_generic`，该 4 行已为无用遗留代码。
   - **具体优化方案**：全部参数、文件与宿主机依赖校验前移到开头；用 `awk` 重写 `load_packages()`（去 `\r`/行内注释/空白/去重、空文件返回 0）；用临时文件拼接替代 `sed -i 1i`；**直接删除 `scripts/build.sh:188-191`**。
@@ -294,28 +294,28 @@
   - **预期收益**：单一事实来源、新增设备/上游零脚本改动、本地多板构建提速数倍且杜绝跨板型串包事故。
   - **工作量/风险**：中 / 低。
 
-- [ ] **P2-9：规范 `uci-defaults` 命名排序、错误重试与权限位**
+- [x] **P2-9：规范 `uci-defaults` 命名排序、错误重试与权限位**
   - **涉及文件**：`files/etc/uci-defaults/{99-fullcone,99-network,99-tinyproxy,99-ttyd}`
   - **现状与根因**：① `uci_apply_defaults` 按 ASCII 序执行（`'-'` < `'_'` < `'z'`），当前 `99-*` 早于上游/三方 `99_*`/`zzz-*` 执行且通用命名有被覆盖/覆盖上游的风险；② 4 个脚本在 `uci set`/`commit` 均以 `|| exit 0` 吞错，导致瞬态失败无日志且被 OpenWrt 误判成功而永久删除；③ `99-tinyproxy` git 权限为 `100644`，其余 3 个为 `100755`。
   - **具体优化方案**：重命名为带命名空间与显式序号的 `zzz-10-opib-network`、`zzz-20-opib-fullcone`、`zzz-30-opib-tinyproxy`、`zzz-40-opib-ttyd`；权限位统一 `100755`；区分“不适用（缺前置文件 -> `exit 0`）”与“写入/提交失败（`logger` 告警 -> `exit 1` 重试）”。
   - **预期收益**：确保执行次序可控、避免命名冲突、失败可观测可重试。
   - **工作量/风险**：低 / 极低。
 
-- [ ] **P2-10：将固件硬件调优从用户文件 `/etc/rc.local` 拆入独立 `init.d` 脚本并消除 ARM64 误判**
+- [x] **P2-10：将固件硬件调优从用户文件 `/etc/rc.local` 拆入独立 `init.d` 脚本并消除 ARM64 误判**
   - **涉及文件**：`files/etc/rc.local:5-20`
   - **现状与根因**：① `/etc/rc.local` 属于 `CONFFILES`（LuCI「本地启动脚本」），保留配置 `sysupgrade` 会保留旧文件，导致后续固件对调频/机型逻辑的修复**无法触达已部署设备**，且易与用户命令冲突；② 第 5–7 行兜底写入 `/tmp/sysinfo/model` 为 `"Standard PC"` 无 `x86_64` 架构判断、无 `mkdir -p /tmp/sysinfo`，同时打入 NanoPi ARM64 镜像，且漏掉常见主板占位字符串（`System Product Name`、`Not Specified`、`OEM`）。
   - **具体优化方案**：将 DMI 机型兜底（限定 `x86_64`、补 `mkdir -p /tmp/sysinfo` 与 `System Product Name|Not Specified|OEM` 过滤）、`intel_pstate` / `amd-pstate-epp` 调频（结合 P0-9）以及 `vmlinux-$(uname -r)` 软链补建（结合 P1-9）拆入独立 `files/etc/init.d/opib-tuning`（不入 `sysupgrade` 保留列表），将 `/etc/rc.local` 留白归还用户。
   - **预期收益**：固件系统调优随升级自动演进，消除跨架构污染与用户配置冲突。
   - **工作量/风险**：低 / 低。
 
-- [ ] **P2-11：将 `99-zram.conf` 静态 `vm.swappiness = 100` 改为按 zram 激活状态与内存动态调节**
+- [x] **P2-11：将 `99-zram.conf` 静态 `vm.swappiness = 100` 改为按 zram 激活状态与内存动态调节**
   - **涉及文件**：`files/etc/sysctl.d/99-zram.conf:1-2`（关联 `profiles/packages.common:65`）
   - **现状与根因**：`vm.page-cluster = 0` 适合 zram，但静态 `vm.swappiness = 100` 在大内存 x86 路由上会过早压缩换出代理进程增加延迟；若 `zram-swap` 因 ABI 冲突被跳过或用户启用了 SSD/TF 卡 swap，更会加剧闪存磨损。
   - **具体优化方案**：静态文件仅留 `vm.page-cluster = 0`，在独立 init/hotplug 脚本中确认 `/proc/swaps` 激活 `/dev/zram` 后再按总内存动态设定 `swappiness`（低内存设备 100，大内存 x86 降至 20–60）。
   - **预期收益**：兼顾 1GB NanoPi 内存压缩效率与大内存 x86 低延迟、保护闪存寿命。
   - **工作量/风险**：低 / 极低。
 
-- [ ] **P2-12：收敛 `99-tinyproxy` 监听与网段耦合，厘清 ImmortalWrt 双 Full-Cone 重叠**
+- [x] **P2-12：收敛 `99-tinyproxy` 监听与网段耦合，厘清 ImmortalWrt 双 Full-Cone 重叠**
   - **涉及文件**：`files/etc/uci-defaults/99-tinyproxy:9-12`、`files/etc/uci-defaults/99-fullcone:4-5`、`profiles/packages.common:38, 41`、`README.md:17`
   - **现状与根因**：① `99-tinyproxy` 硬编码 `10.1.1.0/24` 且未设 `Listen`，用户启用后默认绑定 `0.0.0.0:8888`（暴露至 WireGuard/ZeroTier 等接口），且无过滤时允许经本地代理回访路由器 `127.0.0.1` 内部服务；② `OpenWrt-Add` 的 `flowcone.config` 默认 `enable_v4='1'` 开机自启（注入 `10-flowcone.nft` pre-chain 与 TCX eBPF），与 ImmortalWrt 上 `99-fullcone` 全局开启的 `fullcone='1'`（`nft_fullcone` 核心同为 UDP Full-Cone NAT）开箱即双重并发处理 UDP NAT/conntrack。
   - **具体优化方案**：`99-tinyproxy` 在网络初始化后动态读取 LAN IP/网段并将 `Listen` 绑定到 LAN IP；按权衡项 **D4** 在 ImmortalWrt 上明确二选一默认策略（或 `fullcone='2'` 按 zone 启用）并同步更正 `README.md:17`。
@@ -378,7 +378,7 @@
   - 修改：`.github/workflows/OpenWrt-Matrix.yml`、`.github/workflows/Cleanup-Release-Assets.yml`、`.github/workflows/Keepalive.yml`、`.github/workflows/Cleaning.yml`、`.github/workflows/{X86-OpenWrt,X86-ImmortalWrt,X86-iStoreOS,R2S-OpenWrt,R2C-OpenWrt,R3S-OpenWrt,R4S-OpenWrt}.yml`
   - 修改：`files/etc/uci-defaults/{99-network,99-ttyd,99-fullcone,99-tinyproxy}`、`files/etc/rc.local`、`files/etc/hotplug.d/net/01-maximize_nic_rx_tx_buffers`
 
-### 第二批：构建与运行时稳健性（供应链闭环、发布原子化与硬件/网络顽疾修复）
+### 第二批：构建与运行时稳健性（供应链闭环、发布原子化与硬件/网络顽疾修复）—— 已完成
 
 - **批次目标**：闭合构建期与清理工作流供应链缺口，重构或退役 `/usr/bin/fuck`，根除源故障静默缺包、冲突重试空转、并发发布竞态与非原子缓存中毒，补齐固件溯源元数据、UDP 缓冲区/多核中断/x86 微码与独立 `init.d` 调优服务改造。
 - **前置拍板**：确认 **D4**（ImmortalWrt 双 Full-Cone 取舍）、**D5**（`kmod-r8125` vs `kmod-r8169`）与 **D6**（`/usr/bin/fuck` 重构入库 vs 回归原生 `firstboot`）。

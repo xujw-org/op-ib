@@ -1,0 +1,94 @@
+#!/bin/sh /etc/rc.common
+# Firmware-managed hardware, CPU scaling, BTF alias, and memory/socket tuning.
+# Kept outside CONFFILES so sysupgrade always applies the latest fixes without
+# touching user commands in /etc/rc.local.
+
+START=95
+
+tune_x86_model() {
+	[ "$(uname -m)" = "x86_64" ] || return 0
+	if [ ! -s /tmp/sysinfo/model ] || grep -qiE "Default string|To be filled|System manufacturer|System Product Name|Not Specified|OEM|Type2" /tmp/sysinfo/model 2>/dev/null; then
+		mkdir -p /tmp/sysinfo
+		printf '%s\n' "Standard PC" > /tmp/sysinfo/model
+	fi
+}
+
+ensure_btf_alias() {
+	# Offline ImageBuilder installs skip creating the kernel-release symlink
+	# required by libbpf when the kernel lacks built-in /sys/kernel/btf/vmlinux.
+	if [ ! -e /sys/kernel/btf/vmlinux ] && [ -f /usr/lib/debug/boot/vmlinux ]; then
+		krel="$(uname -r)"
+		target="/usr/lib/debug/boot/vmlinux-${krel}"
+		[ -e "$target" ] || ln -sf vmlinux "$target" 2>/dev/null || true
+	fi
+}
+
+tune_cpu_scaling() {
+	pstate_status="/sys/devices/system/cpu/intel_pstate/status"
+	use_epp_powersave=0
+
+	if [ -f "$pstate_status" ]; then
+		if [ "$(cat "$pstate_status" 2>/dev/null)" = "passive" ]; then
+			printf '%s\n' "active" > "$pstate_status" 2>/dev/null || true
+		fi
+		if [ "$(cat "$pstate_status" 2>/dev/null)" = "active" ]; then
+			use_epp_powersave=1
+		fi
+	elif [ "$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_driver 2>/dev/null)" = "amd-pstate-epp" ]; then
+		use_epp_powersave=1
+	fi
+
+	if [ "$use_epp_powersave" -eq 1 ]; then
+		for cpu_gov in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
+			[ -f "$cpu_gov" ] && { printf '%s\n' "powersave" > "$cpu_gov" 2>/dev/null || true; }
+		done
+		for cpu_epp in /sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference; do
+			[ -f "$cpu_epp" ] || continue
+			avail_epp="${cpu_epp%/*}/energy_performance_available_preferences"
+			if [ ! -f "$avail_epp" ] || grep -qw "balance_performance" "$avail_epp" 2>/dev/null; then
+				printf '%s\n' "balance_performance" > "$cpu_epp" 2>/dev/null || true
+			fi
+		done
+	else
+		for cpu_avail in /sys/devices/system/cpu/cpu*/cpufreq/scaling_available_governors; do
+			[ -f "$cpu_avail" ] || continue
+			if grep -qw "schedutil" "$cpu_avail" 2>/dev/null; then
+				cpu_gov="${cpu_avail%/*}/scaling_governor"
+				[ -f "$cpu_gov" ] && { printf '%s\n' "schedutil" > "$cpu_gov" 2>/dev/null || true; }
+			fi
+		done
+	fi
+}
+
+tune_memory_and_sockets() {
+	mem_kb="$(awk '/^MemTotal:/ { print $2; exit }' /proc/meminfo 2>/dev/null || echo 0)"
+	[ "${mem_kb:-0}" -gt 0 ] || return 0
+
+	if grep -q '^/dev/zram' /proc/swaps 2>/dev/null; then
+		if [ "$mem_kb" -lt 1572864 ]; then
+			swappiness=100
+		elif [ "$mem_kb" -lt 4194304 ]; then
+			swappiness=60
+		else
+			swappiness=30
+		fi
+	else
+		swappiness=10
+	fi
+	sysctl -qw "vm.swappiness=${swappiness}" 2>/dev/null || true
+
+	if [ "$mem_kb" -ge 2097152 ]; then
+		sysctl -qw net.core.rmem_max=8388608 net.core.wmem_max=8388608 2>/dev/null || true
+	fi
+}
+
+start() {
+	tune_x86_model
+	ensure_btf_alias
+	tune_cpu_scaling
+	tune_memory_and_sockets
+}
+
+boot() {
+	start
+}

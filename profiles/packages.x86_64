@@ -9,7 +9,6 @@ kmod-ixgbevf
 
 # Realtek NIC
 kmod-r8169
-kmod-r8125
 kmod-usb-net-rtl8152
 r8152-firmware
 
@@ -23,3 +22,7 @@ kmod-vmxnet3
 # Display
 kmod-drm-i915
 i915-firmware-dmc
+
+# CPU Microcode
+intel-microcode
+amd64-microcode
