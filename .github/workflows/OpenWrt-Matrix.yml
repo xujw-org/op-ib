@@ -215,7 +215,7 @@ jobs:
         run: df -h
 
       - name: Upload Artifacts to Job
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.upstream }}-${{ matrix.name }}-${{ needs.setup.outputs.version }}
           path: |
